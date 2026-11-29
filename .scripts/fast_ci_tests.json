@@ -153,6 +153,7 @@
       "TestGraphQLFileIODefaultOverlayParity",
       "TestGraphQLFileIODefaultOverlayWildcardSearchParity",
       "TestGraphQLFileIODefaultHistoryIsPerFile",
+      "TestFileIOHistoryAdaptersRejectStaleOverlayCursor",
       "TestGraphQLPageIndexSelectionIsDisabled"
     ]
   },
@@ -570,6 +571,8 @@
       "TestDefaultOverlaySearch",
       "TestDefaultHistoryIsTheResolvedFileHistory",
       "TestDefaultHistoryRecoveryAndPagination",
+      "TestStaleOverlayHistoryCursor",
+      "TestIndexContentionSQLite",
       "TestDefaultHistoryRestoreReadChecksConditions",
       "TestRenameWithPendingAndFailedRAGIndexing",
       "TestIndexWorkerRetainsCredentialUntilExpiry",
