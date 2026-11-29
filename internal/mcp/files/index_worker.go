@@ -334,6 +334,20 @@ func (w *IndexWorker) markSummaryRefreshStatus(ctx context.Context, job FileInde
 // handleJobError schedules retries or marks a job as failed.
 func (w *IndexWorker) handleJobError(ctx context.Context, job FileIndexJob, err error) error {
 	svc := w.svc
+	// RESOURCE_BUSY comes only from pre-mutation lock admission. It is a
+	// scheduling delay, never a processing attempt, even at the retry limit.
+	if IsCode(err, ErrCodeResourceBusy) {
+		delay := svc.settings.Index.RetryBackoff
+		if delay <= 0 {
+			delay = time.Second
+		}
+		now := svc.clock()
+		_, updateErr := svc.db.ExecContext(ctx, rebindSQL(
+			"UPDATE mcp_file_index_jobs SET status = ?, available_at = ?, updated_at = ? WHERE id = ? AND system_owner = ? AND status = 'processing'", svc.isPostgres),
+			indexStatusPending, now.Add(min(delay, time.Minute)), now, job.ID, "",
+		)
+		return errors.Wrap(updateErr, "defer contended index job")
+	}
 	retryMax := svc.settings.Index.RetryMax
 	if job.RetryCount >= retryMax {
 		return w.markJobFailed(ctx, job, err)

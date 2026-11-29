@@ -42,7 +42,8 @@ func ParseHistoryID(raw string) (uint64, error) {
 // ListVersionPage returns bounded, tenant/project/owner-scoped historical metadata
 // of the file a path of project addresses: the path resolves like a normal read
 // and only that file's physical project is paged (see fileNamespaceQ).
-// Use the last page's next_cursor as beforeID; newly created rows cannot shift an older page.
+// Use the last page's next_cursor as beforeID. An overlay continuation must
+// still refer to a snapshot in the resolved physical file's history.
 func (s *Service) ListVersionPage(ctx context.Context, auth AuthContext, project, path string, beforeID uint64, limit int) (HistoryPage, error) {
 	if err := s.validateAuth(auth); err != nil {
 		return HistoryPage{}, errors.WithStack(err)
@@ -79,6 +80,17 @@ func (s *Service) versionPageQ(ctx context.Context, q sqlQueryer, apiKeyHash, pr
 	query := `SELECT id, size, created_at FROM mcp_file_versions
 		WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ?`
 	args := []any{apiKeyHash, physical, path, systemOwnerFromContext(ctx)}
+	if beforeID != 0 && overlay {
+		var exists bool
+		if err := q.QueryRowContext(ctx, rebindSQL(
+			"SELECT EXISTS (SELECT 1 FROM mcp_file_versions WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ? AND id = ?)", s.isPostgres),
+			apiKeyHash, physical, path, systemOwnerFromContext(ctx), beforeID).Scan(&exists); err != nil {
+			return HistoryPage{}, errors.Wrap(err, "validate history cursor")
+		}
+		if !exists {
+			return HistoryPage{}, NewError(ErrCodeInvalidArgument, "stale history cursor: discard previous results and restart history from page one", false)
+		}
+	}
 	if beforeID != 0 {
 		query += ` AND id < ?`
 		args = append(args, beforeID)

@@ -264,12 +264,9 @@ func runDefaultHistoryRecoveryScenario(t *testing.T, f *overlayFixture) {
 	alphaIDs, defaultIDs := f.historyIDs("alpha", "/p.md"), f.historyIDs(DefaultProject, "/p.md")
 	require.Less(t, alphaIDs[1], defaultIDs[0], "precondition: the layers' snapshot IDs interleave")
 	require.Less(t, defaultIDs[0], alphaIDs[0])
-	page, err := f.svc.ListVersionPage(f.ctx, f.auth, "alpha", "/p.md", defaultIDs[0], 200)
-	require.NoError(t, err)
-	require.Len(t, page.Versions, 2, "a cursor bounds IDs only and never pulls in another layer")
-	require.Equal(t, strconv.FormatUint(alphaIDs[1], 10), page.Versions[0].ID)
-	require.Equal(t, strconv.FormatUint(alphaIDs[2], 10), page.Versions[1].ID)
-	page, err = f.svc.ListVersionPage(f.ctx, f.auth, "alpha", "/p.md", 0, 2)
+	_, err = f.svc.ListVersionPage(f.ctx, f.auth, "alpha", "/p.md", defaultIDs[0], 200)
+	f.requireCode(err, ErrCodeInvalidArgument)
+	page, err := f.svc.ListVersionPage(f.ctx, f.auth, "alpha", "/p.md", 0, 2)
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
 	require.Equal(t, strconv.FormatUint(alphaIDs[1], 10), page.NextCursor)
@@ -322,4 +319,64 @@ func TestDefaultHistoryRecoveryAndPagination(t *testing.T) {
 func TestDefaultHistoryRestoreReadChecksConditions(t *testing.T) {
 	t.Parallel()
 	runDefaultHistoryReadConditionScenario(t, newOverlayFixture(t))
+}
+
+// runStaleHistoryCursorScenario exercises the same continuation contract on both databases.
+func runStaleHistoryCursorScenario(t *testing.T, f *overlayFixture) {
+	t.Helper()
+	const path = "/page.md"
+	f.put(DefaultProject, path, "default 0")
+	f.svc.mustWritePhysical(t, f.auth, "alpha", path, "alpha 0")
+	for i := 1; i <= 3; i++ {
+		f.put(DefaultProject, path, "default "+strconv.Itoa(i))
+		f.put("alpha", path, "alpha "+strconv.Itoa(i))
+	}
+	// Set the anchor above JavaScript's exact integer range without changing stored data.
+	ids := f.historyIDs("alpha", path)
+	const bigID = uint64(9007199254740993)
+	_, err := f.svc.db.ExecContext(f.ctx, rebindSQL("UPDATE mcp_file_versions SET id = ? WHERE id = ?", f.svc.isPostgres), bigID, ids[0])
+	require.NoError(t, err)
+	firstCursor := func(project string) uint64 {
+		t.Helper()
+		page, err := f.svc.ListVersionPage(f.ctx, f.auth, project, path, 0, 1)
+		require.NoError(t, err)
+		require.True(t, page.HasMore)
+		id, err := ParseHistoryID(page.NextCursor)
+		require.NoError(t, err)
+		require.Equal(t, page.Versions[0].ID, page.NextCursor)
+		return id
+	}
+	assertStale := func(auth AuthContext, path string, id uint64) {
+		t.Helper()
+		page, err := f.svc.ListVersionPage(f.ctx, auth, "alpha", path, id, 1)
+		f.requireCode(err, ErrCodeInvalidArgument)
+		require.ErrorContains(t, err, "restart history from page one")
+		require.Empty(t, page.Versions)
+	}
+	alpha := firstCursor("alpha")
+	require.Equal(t, bigID, alpha)
+	require.Len(t, f.historyIDs("alpha", path), 3)
+	require.Len(t, f.historyIDs(DefaultProject, path), 3)
+	f.remove("alpha", path)
+	assertStale(f.auth, path, alpha)
+	assertStale(f.auth, "/different.md", alpha)
+	assertStale(f.foreign, path, alpha)
+	inherited := firstCursor("alpha")
+	require.Equal(t, firstCursor(DefaultProject), inherited)
+	require.Equal(t, inherited, firstCursor("beta"))
+	f.svc.mustWritePhysical(t, f.auth, "beta", path, "beta override")
+	_, err = f.svc.ListVersionPage(f.ctx, f.auth, "beta", path, inherited, 1)
+	f.requireCode(err, ErrCodeInvalidArgument)
+	_, err = f.svc.db.ExecContext(f.ctx, rebindSQL("DELETE FROM mcp_file_versions WHERE id = ?", f.svc.isPostgres), inherited)
+	require.NoError(t, err)
+	assertStale(f.auth, path, inherited)
+}
+
+func TestStaleOverlayHistoryCursor(t *testing.T) {
+	t.Parallel()
+	runStaleHistoryCursorScenario(t, newOverlayFixture(t))
+}
+
+func TestStaleOverlayHistoryCursorPostgres(t *testing.T) {
+	runStaleHistoryCursorScenario(t, newPostgresOverlayFixture(t))
 }

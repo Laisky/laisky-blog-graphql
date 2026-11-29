@@ -50,7 +50,7 @@ func (t *FileHistoryTool) Definition() mcp.Tool {
 	if t.name == FileListVersionsToolName {
 		options = append(options,
 			mcp.WithDescription("List immutable file history, newest ID first. Results are paginated; pass next_cursor as before_id. IDs are decimal strings, never live file versions."),
-			mcp.WithString("before_id", mcp.Description("Optional next_cursor from the preceding page. Omit on the first page.")),
+			mcp.WithString("before_id", mcp.Description("Optional next_cursor from the preceding page. Omit on the first page. If stale, discard prior pages and restart without a cursor.")),
 			mcp.WithNumber("limit", mcp.Description("Page size, default 50 and maximum 200."), func(p map[string]any) { p["type"], p["minimum"], p["maximum"] = "integer", 1, 200 }),
 			mcp.WithReadOnlyHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true),
 		)

@@ -666,3 +666,44 @@ func TestGraphQLFileIODefaultHistoryIsPerFile(t *testing.T) {
 	require.Equal(t, "needle h alpha v1", graphql.read("alpha", "/h.md").Content)
 	require.Equal(t, "needle h default v2", graphql.read("beta", "/h.md").Content)
 }
+
+// TestFileIOHistoryAdaptersRejectStaleOverlayCursor checks the public query and
+// tool both stop a continuation when the addressed file changes namespaces.
+func TestFileIOHistoryAdaptersRejectStaleOverlayCursor(t *testing.T) {
+	stack := newOverlayStack(t)
+	gql, mcp := stack.graphql("sk-overlay-page"), stack.mcp("sk-overlay-page")
+	const path = "/page.md"
+	version := gql.create(files.DefaultProject, path, "first")
+	version = gql.update(files.DefaultProject, path, "second", version)
+	gql.update(files.DefaultProject, path, "third", version)
+	const query = `query($p:String!,$path:String!,$before:String){
+		FileListVersions(project:$p,path:$path,before_id:$before,limit:1){ versions { id } has_more next_cursor }
+	}`
+	var first struct {
+		Versions   []struct{ ID string } `json:"versions"`
+		HasMore    bool                  `json:"has_more"`
+		NextCursor string                `json:"next_cursor"`
+	}
+	gql.ok("FileListVersions", query, map[string]any{"p": "alpha", "path": path}, &first)
+	require.True(t, first.HasMore)
+	require.Len(t, first.Versions, 1)
+	require.NotEmpty(t, first.NextCursor)
+	require.Equal(t, first.Versions[0].ID, first.NextCursor)
+	args := map[string]any{"project": "alpha", "path": path, "limit": 1}
+	require.Equal(t, first.NextCursor, mcp.ok(mcp.versionsTool, args)["next_cursor"])
+
+	draft := gql.create("alpha", "/draft.md", "override")
+	require.Equal(t, "moved=1", gql.rename(overlayRename{
+		Project: "alpha", From: "/draft.md", To: path, Overwrite: true,
+		Expected: draft, ExpectedDestination: gql.read("alpha", path).Version,
+	}))
+	result := gql.do(query, map[string]any{"p": "alpha", "path": path, "before": first.NextCursor})
+	require.Equal(t, string(files.ErrCodeInvalidArgument), errorCode(t, result))
+	require.Contains(t, result.Errors[0].Message, "restart history from page one")
+	args["before_id"] = first.NextCursor
+	raw, failure, refused := mcp.call(mcp.versionsTool, args)
+	require.True(t, refused, raw)
+	require.Equal(t, string(files.ErrCodeInvalidArgument), failure["code"])
+	require.Contains(t, raw, "restart history from page one")
+	require.NotContains(t, failure, "versions")
+}
