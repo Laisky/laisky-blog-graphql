@@ -562,7 +562,8 @@
       "TestVacantDirectoryRelocation",
       "TestFreshCredentialReachesClaimedRefresh",
       "TestFreshCredentialReachesPendingRefresh",
-      "TestSummaryRefreshSurvivesRenameRoundTrip"
+      "TestSummaryRefreshSurvivesRenameRoundTrip",
+      "TestSearchLiteralPathPrefixSQLite"
     ]
   },
   {

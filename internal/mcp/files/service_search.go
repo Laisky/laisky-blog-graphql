@@ -13,7 +13,14 @@ import (
 	"github.com/pgvector/pgvector-go"
 )
 
-const sqlAndFilePathLike = " AND c.file_path LIKE ?"
+// pathPrefixPredicate restricts col to the optional search path prefix.
+func pathPrefixPredicate(col, pathPrefix string) (string, []any) {
+	if strings.TrimSpace(pathPrefix) == "" {
+		return "", nil
+	}
+	predicate, args := prefixSQL(col, pathPrefix)
+	return " AND " + predicate, args
+}
 
 type searchCandidate struct {
 	Chunk         FileChunk
@@ -173,10 +180,9 @@ func (s *Service) searchFallbackFromRawFiles(ctx context.Context, apiKeyHash, pr
 		statement += " AND project = ?"
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		statement += " AND path LIKE ?"
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("path", pathPrefix)
+	statement += prefix
+	args = append(args, prefixArgs...)
 
 	rows, err := s.db.QueryContext(ctx, rebindSQL(statement, s.isPostgres), args...)
 	if err != nil {
@@ -362,10 +368,9 @@ func (s *Service) countRowsForSearch(ctx context.Context, source, apiKeyHash, pr
 		where += chunkProjectPredicate
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		where += sqlAndFilePathLike
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("c.file_path", pathPrefix)
+	where += prefix
+	args = append(args, prefixArgs...)
 
 	query := "SELECT COUNT(1) FROM " + source + " WHERE " + where
 	var count int64
@@ -419,10 +424,9 @@ func (s *Service) fetchSemanticCandidatesPostgres(ctx context.Context, apiKeyHas
 		query += chunkProjectPredicate
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		query += sqlAndFilePathLike
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("c.file_path", pathPrefix)
+	query += prefix
+	args = append(args, prefixArgs...)
 	query += " ORDER BY e.embedding <-> ? LIMIT ?"
 	args = append(args, queryVec, limit)
 
@@ -539,10 +543,9 @@ func (s *Service) fetchLexicalCandidatesPostgres(ctx context.Context, apiKeyHash
 		statement += chunkProjectPredicate
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		statement += sqlAndFilePathLike
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("c.file_path", pathPrefix)
+	statement += prefix
+	args = append(args, prefixArgs...)
 	statement += " ORDER BY score DESC LIMIT ?"
 	args = append(args, limit)
 
@@ -742,10 +745,9 @@ func (s *Service) fetchChunkEmbeddings(ctx context.Context, apiKeyHash, project,
 		query += chunkProjectPredicate
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		query += sqlAndFilePathLike
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("c.file_path", pathPrefix)
+	query += prefix
+	args = append(args, prefixArgs...)
 
 	rows, err := s.db.QueryContext(ctx, rebindSQL(query, s.isPostgres), args...)
 	if err != nil {
@@ -826,10 +828,9 @@ func (s *Service) fetchChunkRows(ctx context.Context, apiKeyHash, project, pathP
 		query += chunkProjectPredicate
 		args = append(args, project)
 	}
-	if strings.TrimSpace(pathPrefix) != "" {
-		query += sqlAndFilePathLike
-		args = append(args, pathPrefix+"%")
-	}
+	prefix, prefixArgs := pathPrefixPredicate("c.file_path", pathPrefix)
+	query += prefix
+	args = append(args, prefixArgs...)
 
 	rows, err := s.db.QueryContext(ctx, rebindSQL(query, s.isPostgres), args...)
 	if err != nil {
