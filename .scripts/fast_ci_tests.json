@@ -585,6 +585,7 @@
       "TestSummaryRefreshSurvivesRenameRoundTrip",
       "TestSearchLiteralPathPrefixSQLite",
       "TestTenantLockAttemptsOnceAndReturnsBusy",
+      "TestTenantLockKeyUsesSeparateNamespace",
       "TestTenantLockDoesNotClassifyCommitFailureAsBusy",
       "TestDefaultCreateNeverUsesStaleNamespaceSQLite"
     ]

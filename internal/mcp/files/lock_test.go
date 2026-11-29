@@ -49,3 +49,14 @@ func TestTenantLockDoesNotClassifyCommitFailureAsBusy(t *testing.T) {
 	require.Equal(t, 1, calls)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestTenantLockKeyUsesSeparateNamespace(t *testing.T) {
+	seen := make(map[int64]struct{})
+	for _, identity := range []string{"tenant-alpha", "tenant-beta", "tenant-gamma", "tenant-delta"} {
+		key := tenantLockKey(identity)
+		require.Negative(t, key, "former project advisory keys are always nonnegative")
+		require.Equal(t, key, tenantLockKey(identity), "independent callers of the same tenant must agree")
+		require.NotContains(t, seen, key)
+		seen[key] = struct{}{}
+	}
+}

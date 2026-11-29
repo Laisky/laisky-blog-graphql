@@ -2,9 +2,8 @@ package files
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
+	"hash/fnv"
 
 	errors "github.com/Laisky/errors/v2"
 )
@@ -56,8 +55,12 @@ func (s *Service) withTenantLock(ctx context.Context, apiKeyHash string, fn func
 	return s.lockProvider.WithTenantLock(ctx, s.db, s.isPostgres, apiKeyHash, fn)
 }
 
-// tenantLockKey is namespaced outside the former project-key derivation.
-func tenantLockKey(apiKeyHash string) int64 {
-	sum := sha256.Sum256([]byte("mcp-fileio-tenant-mutation:v1\x00" + apiKeyHash))
-	return int64(binary.BigEndian.Uint64(sum[:8])) //nolint:gosec // advisory keys intentionally use all signed int64 bits
+// tenantLockKey maps an opaque tenant ID to a PostgreSQL scheduling key, not
+// to a credential verifier. The negative range is disjoint from the previous
+// nonnegative project keys; all replicas derive the same value.
+func tenantLockKey(tenantID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("mcp-fileio-tenant-mutation:v1\x00"))
+	_, _ = h.Write([]byte(tenantID))
+	return int64(h.Sum64()>>1) | (-1 << 63)
 }
