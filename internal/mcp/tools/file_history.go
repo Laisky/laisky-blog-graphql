@@ -44,13 +44,13 @@ func NewFileHistoryTools(writer FileService, history files.HistoryReader) ([]Too
 // Definition advertises exact string IDs and mandatory restore preconditions.
 func (t *FileHistoryTool) Definition() mcp.Tool {
 	options := []mcp.ToolOption{
-		mcp.WithString("project", mcp.Required(), mcp.Description("Target project namespace.")),
+		mcp.WithString("project", mcp.Required(), mcp.Description(fileProjectDescription)),
 		mcp.WithString("path", mcp.Required(), mcp.Description("Exact logical file path, including deleted files with retained history.")),
 	}
 	if t.name == FileListVersionsToolName {
 		options = append(options,
 			mcp.WithDescription("List immutable file history, newest ID first. Results are paginated; pass next_cursor as before_id. IDs are decimal strings, never live file versions."),
-			mcp.WithString("before_id", mcp.Description("Optional next_cursor from the preceding page. Omit on the first page.")),
+			mcp.WithString("before_id", mcp.Description("Optional next_cursor from the preceding page. Omit on the first page. If stale, discard prior pages and restart without a cursor.")),
 			mcp.WithNumber("limit", mcp.Description("Page size, default 50 and maximum 200."), func(p map[string]any) { p["type"], p["minimum"], p["maximum"] = "integer", 1, 200 }),
 			mcp.WithReadOnlyHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true),
 		)
@@ -109,6 +109,7 @@ func (t *FileHistoryTool) Handle(ctx context.Context, req mcp.CallToolRequest) (
 		return fileToolErrorFromErr(err), nil //nolint:nilerr // MCP tool error
 	}
 	var writer FileService
+	readCtx := ctx
 	if t.name == FileRestoreVersionToolName {
 		ctx = withFilePluginOverride(ctx, req)
 		// The final operation is a selected plugin Write. Protect that exact operation,
@@ -117,8 +118,11 @@ func (t *FileHistoryTool) Handle(ctx context.Context, req mcp.CallToolRequest) (
 		if err != nil {
 			return fileToolErrorFromErr(err), nil //nolint:nilerr // MCP tool error
 		}
+		if readCtx, err = RestoreHistoryContext(ctx, auth, project, path); err != nil {
+			return fileToolErrorFromErr(err), nil //nolint:nilerr // MCP tool error
+		}
 	}
-	snapshot, err := t.history.ReadVersion(ctx, auth, project, path, id)
+	snapshot, err := t.history.ReadVersion(readCtx, auth, project, path, id)
 	if err != nil {
 		return fileToolErrorFromErr(err), nil //nolint:nilerr // MCP tool error
 	}

@@ -150,6 +150,10 @@
       "TestRequestBodySettingsLoadMCPInflightBudget",
       "TestBalanceProxyBoundsTheKeyBeforeNormalizing",
       "TestGraphQLFileRenameTargetProject",
+      "TestGraphQLFileIODefaultOverlayParity",
+      "TestGraphQLFileIODefaultOverlayWildcardSearchParity",
+      "TestGraphQLFileIODefaultHistoryIsPerFile",
+      "TestFileIOHistoryAdaptersRejectStaleOverlayCursor",
       "TestGraphQLPageIndexSelectionIsDisabled"
     ]
   },
@@ -416,7 +420,8 @@
     "package": "./internal/library/fileio",
     "tests": [
       "TestGraphQLSharedToolRejectsUnissuedBearer",
-      "TestGraphQLRenameTargetValidatedBeforeDispatch"
+      "TestGraphQLRenameTargetValidatedBeforeDispatch",
+      "TestGraphQLRestoreChecksConditionsOnTheHistoryRead"
     ]
   },
   {
@@ -502,6 +507,10 @@
       "TestFileAuthFromContextRefusesUnverifiedIdentity",
       "TestFileRenameDefinitionAdvertisesOptionalTargetProject",
       "TestFileRenameTargetProjectRouting",
+      "TestFileToolsDefaultProjectSearchLabelsEveryHit",
+      "TestFileToolsDefaultProjectCrossProjectMove",
+      "TestFileToolsDefaultProjectHistoryIsPerFile",
+      "TestFileToolsRestoreNeverMovesASnapshotAcrossLayers",
       "TestFileToolsRefuseDisabledPageIndex",
       "TestMemoryToolRefusesDisabledPageIndex"
     ]
@@ -554,6 +563,17 @@
     "tests": [
       "TestRenameOverwritePreservesReplacementSearch",
       "TestRenameOptOutNeverPublishesRAG",
+      "TestDefaultViewDirectoryUnion",
+      "TestDefaultViewPathsAreCaseSensitiveAndSegmentAware",
+      "TestDefaultViewReadResolvesOneSnapshot",
+      "TestDefaultCrossProjectMoves",
+      "TestDefaultSameProjectRenameReplacesOnlyVisibleFiles",
+      "TestDefaultOverlaySearch",
+      "TestDefaultHistoryIsTheResolvedFileHistory",
+      "TestDefaultHistoryRecoveryAndPagination",
+      "TestStaleOverlayHistoryCursor",
+      "TestIndexContentionSQLite",
+      "TestDefaultHistoryRestoreReadChecksConditions",
       "TestRenameWithPendingAndFailedRAGIndexing",
       "TestIndexWorkerRetainsCredentialUntilExpiry",
       "TestPurgeExpiredCredentialsIsBoundedAndThrottled",
@@ -563,7 +583,17 @@
       "TestFreshCredentialReachesClaimedRefresh",
       "TestFreshCredentialReachesPendingRefresh",
       "TestSummaryRefreshSurvivesRenameRoundTrip",
-      "TestSearchLiteralPathPrefixSQLite"
+      "TestSearchLiteralPathPrefixSQLite",
+      "TestTenantLockAttemptsOnceAndReturnsBusy",
+      "TestTenantLockKeyUsesSeparateNamespace",
+      "TestTenantLockDoesNotClassifyCommitFailureAsBusy",
+      "TestDefaultCreateNeverUsesStaleNamespaceSQLite"
+    ]
+  },
+  {
+    "package": "./internal/mcp/memory",
+    "tests": [
+      "TestMemoryEngineKeepsSharedDefaultsOutOfProjectState"
     ]
   },
   {
