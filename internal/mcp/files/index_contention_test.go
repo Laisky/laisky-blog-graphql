@@ -71,6 +71,9 @@ func runIndexContention(t *testing.T, svc *Service) {
 		require.NoError(t, svc.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM mcp_file_chunks").Scan(&count))
 		require.Equal(t, want, count)
 	}
+	shortWait := admissionTestLock(func(ctx context.Context, db *sql.DB, pg bool, key string, fn func(*sql.Tx) error) error {
+		return withTenantLockWait(ctx, db, pg, key, 100*time.Millisecond, fn)
+	})
 	for _, retries := range []int{0, 0, 0, svc.settings.Index.RetryMax} {
 		exec("UPDATE mcp_file_index_jobs SET retry_count = ?", retries)
 		job := claim()
@@ -78,13 +81,14 @@ func runIndexContention(t *testing.T, svc *Service) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = tx.Rollback() })
 		if svc.isPostgres {
+			svc.lockProvider = shortWait
 			_, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", tenantLockKey(tenant))
 		} else {
 			_, err = tx.ExecContext(ctx, "UPDATE mcp_files SET id = id WHERE 0")
 			// SQLite serializes all writes, including the queue update. Release
-			// the real write lock after the single nonblocking admission attempt.
+			// the real write lock after the admission wait expires.
 			svc.lockProvider = admissionTestLock(func(ctx context.Context, db *sql.DB, pg bool, key string, fn func(*sql.Tx) error) error {
-				admissionErr := (DefaultLockProvider{}).WithTenantLock(ctx, db, pg, key, fn)
+				admissionErr := shortWait(ctx, db, pg, key, fn)
 				require.True(t, IsCode(admissionErr, ErrCodeResourceBusy), "%v", admissionErr)
 				require.NoError(t, tx.Rollback())
 				return admissionErr

@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	errors "github.com/Laisky/errors/v2"
 	"github.com/stretchr/testify/require"
 )
 
-func TestTenantLockAttemptsOnceAndReturnsBusy(t *testing.T) {
+func TestTenantLockReturnsRetryableBusyAfterAdmissionBudget(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -19,7 +20,7 @@ func TestTenantLockAttemptsOnceAndReturnsBusy(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(false))
 	mock.ExpectRollback()
 	calls := 0
-	err = (DefaultLockProvider{}).WithTenantLock(context.Background(), db, true, "a", func(*sql.Tx) error {
+	err = withTenantLockWait(context.Background(), db, true, "a", 20*time.Millisecond, func(*sql.Tx) error {
 		calls++
 		return nil
 	})
@@ -45,6 +46,26 @@ func TestTenantLockDoesNotClassifyCommitFailureAsBusy(t *testing.T) {
 		return nil
 	})
 	require.ErrorContains(t, err, "commit mutation transaction")
+	require.False(t, IsCode(err, ErrCodeResourceBusy))
+	require.Equal(t, 1, calls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestTenantLockDoesNotRetryCallbackFailure(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT pg_try_advisory_xact_lock").WithArgs(tenantLockKey("a")).
+		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+	mock.ExpectRollback()
+	callbackErr := errors.New("storage failed after acquiring lock")
+	calls := 0
+	err = (DefaultLockProvider{}).WithTenantLock(context.Background(), db, true, "a", func(*sql.Tx) error {
+		calls++
+		return callbackErr
+	})
+	require.ErrorIs(t, err, callbackErr)
 	require.False(t, IsCode(err, ErrCodeResourceBusy))
 	require.Equal(t, 1, calls)
 	require.NoError(t, mock.ExpectationsWereMet())

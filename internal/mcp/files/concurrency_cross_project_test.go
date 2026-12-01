@@ -11,7 +11,7 @@ import (
 
 // TestFileIOPostgresOppositeCrossProjectMoves runs moves in opposite
 // directions between two projects at the same time. A test client retries
-// nonblocking tenant admission; both moves must commit exactly once.
+// bounded tenant admission; both moves must commit exactly once.
 func TestFileIOPostgresOppositeCrossProjectMoves(t *testing.T) {
 	f := newRaceFixture(t, "postgres", nil)
 	projects := [2]string{"race", "race-peer"}
