@@ -139,6 +139,7 @@ CREATE TRIGGER fileio_test_fail_write BEFORE INSERT ON mcp_files FOR EACH ROW EX
 		require.NoError(t, err)
 	})
 	t.Run("caller cancels after mutation is staged", func(t *testing.T) {
+		before := observed.FilterLevelExact(zap.ErrorLevel).Len()
 		gate := &commitGate{prepared: make(chan struct{}), release: make(chan struct{})}
 		defer gate.Release()
 		service := f.service(t, 1, gate)
@@ -166,8 +167,8 @@ CREATE TRIGGER fileio_test_fail_write BEFORE INSERT ON mcp_files FOR EACH ROW EX
 			t.Fatal("canceled write did not terminate")
 		}
 		entries := observed.FilterLevelExact(zap.ErrorLevel).All()
-		require.Len(t, entries, 2)
-		require.Equal(t, "execute mutation transaction", entries[1].ContextMap()["phase"])
+		require.Len(t, entries, before+1)
+		require.Equal(t, "execute mutation transaction", entries[before].ContextMap()["phase"])
 	})
 	require.Zero(t, f.count(t, "mcp_files"))
 	require.Zero(t, f.count(t, "mcp_file_versions"))
