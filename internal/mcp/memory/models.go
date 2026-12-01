@@ -6,8 +6,6 @@ import (
 	"time"
 
 	errors "github.com/Laisky/errors/v2"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/mattn/go-sqlite3"
 )
 
 const (
@@ -72,23 +70,4 @@ CREATE TABLE IF NOT EXISTS turn_guards (
 	}
 
 	return nil
-}
-
-// isUniqueConstraintError reports whether the error indicates a unique key conflict.
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "23505"
-	}
-
-	var sqliteErr sqlite3.Error
-	if errors.As(err, &sqliteErr) {
-		return sqliteErr.Code == sqlite3.ErrConstraint || sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique
-	}
-
-	return false
 }

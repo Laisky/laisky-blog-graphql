@@ -188,12 +188,15 @@ func (service *Service) ListDirWithAbstract(ctx context.Context, auth files.Auth
 func (service *Service) claimAfterTurnGuard(ctx context.Context, tx *sql.Tx, auth files.AuthContext, request AfterTurnRequest) (bool, error) {
 	now := service.clock().UTC()
 	executor := chooseExecutor(tx, service.db)
+	// Handle only the idempotency-key conflict without aborting the PostgreSQL
+	// transaction. A duplicate can still read the existing guard under its lock.
+	const conflict = " ON CONFLICT (api_key_hash, project, session_id, turn_id) DO NOTHING"
 	insertQuery := "INSERT INTO turn_guards (api_key_hash, project, session_id, turn_id, status, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
 	if service.isPostgres {
 		insertQuery = "INSERT INTO turn_guards (api_key_hash, project, session_id, turn_id, status, updated_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)"
 	}
 
-	_, createErr := executor.ExecContext(ctx, insertQuery,
+	result, createErr := executor.ExecContext(ctx, insertQuery+conflict,
 		auth.APIKeyHash,
 		request.Project,
 		request.SessionID,
@@ -203,45 +206,50 @@ func (service *Service) claimAfterTurnGuard(ctx context.Context, tx *sql.Tx, aut
 		now,
 	)
 	if createErr != nil {
-		if !isUniqueConstraintError(createErr) {
-			return false, errors.Wrap(createErr, "create turn guard")
-		}
+		return false, errors.Wrap(createErr, "create turn guard")
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return false, errors.Wrap(err, "count inserted turn guards")
+	}
+	if inserted == 1 {
+		return true, nil
+	}
 
-		selectQuery := "SELECT id, status, updated_at FROM turn_guards WHERE api_key_hash = ? AND project = ? AND session_id = ? AND turn_id = ?"
-		if service.isPostgres {
-			selectQuery = "SELECT id, status, updated_at FROM turn_guards WHERE api_key_hash = $1 AND project = $2 AND session_id = $3 AND turn_id = $4"
-		}
+	selectQuery := "SELECT id, status, updated_at FROM turn_guards WHERE api_key_hash = ? AND project = ? AND session_id = ? AND turn_id = ?"
+	if service.isPostgres {
+		selectQuery = "SELECT id, status, updated_at FROM turn_guards WHERE api_key_hash = $1 AND project = $2 AND session_id = $3 AND turn_id = $4"
+	}
 
-		existing := TurnGuard{}
-		findErr := executor.QueryRowContext(ctx, selectQuery, auth.APIKeyHash, request.Project, request.SessionID, request.TurnID).
-			Scan(&existing.ID, &existing.Status, &existing.UpdatedAt)
-		if findErr != nil {
-			if errors.Is(findErr, sql.ErrNoRows) {
-				return false, errors.WithStack(NewError(ErrCodeInternal, "turn guard disappeared after unique conflict", false))
-			}
-			return false, errors.Wrap(findErr, "query existing turn guard")
+	existing := TurnGuard{}
+	findErr := executor.QueryRowContext(ctx, selectQuery, auth.APIKeyHash, request.Project, request.SessionID, request.TurnID).
+		Scan(&existing.ID, &existing.Status, &existing.UpdatedAt)
+	if findErr != nil {
+		if errors.Is(findErr, sql.ErrNoRows) {
+			return false, errors.WithStack(NewError(ErrCodeInternal, "turn guard disappeared after unique conflict", false))
 		}
+		return false, errors.Wrap(findErr, "query existing turn guard")
+	}
 
-		if existing.Status == turnGuardStatusDone {
-			return false, nil
-		}
+	if existing.Status == turnGuardStatusDone {
+		return false, nil
+	}
 
-		if existing.Status == turnGuardStatusProcessing {
-			freshDeadline := existing.UpdatedAt.UTC().Add(2 * time.Minute)
-			if freshDeadline.After(now) {
-				return false, errors.WithStack(NewError(ErrCodeResourceBusy, "resource busy", true))
-			}
+	if existing.Status == turnGuardStatusProcessing {
+		freshDeadline := existing.UpdatedAt.UTC().Add(2 * time.Minute)
+		if freshDeadline.After(now) {
+			return false, errors.WithStack(NewError(ErrCodeResourceBusy, "resource busy", true))
 		}
+	}
 
-		updateQuery := "UPDATE turn_guards SET status = ?, updated_at = ? WHERE id = ?"
-		if service.isPostgres {
-			updateQuery = "UPDATE turn_guards SET status = $1, updated_at = $2 WHERE id = $3"
-		}
+	updateQuery := "UPDATE turn_guards SET status = ?, updated_at = ? WHERE id = ?"
+	if service.isPostgres {
+		updateQuery = "UPDATE turn_guards SET status = $1, updated_at = $2 WHERE id = $3"
+	}
 
-		_, updateErr := executor.ExecContext(ctx, updateQuery, turnGuardStatusProcessing, now, existing.ID)
-		if updateErr != nil {
-			return false, errors.Wrap(updateErr, "refresh stale turn guard")
-		}
+	_, updateErr := executor.ExecContext(ctx, updateQuery, turnGuardStatusProcessing, now, existing.ID)
+	if updateErr != nil {
+		return false, errors.Wrap(updateErr, "refresh stale turn guard")
 	}
 
 	return true, nil
