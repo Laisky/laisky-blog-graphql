@@ -119,21 +119,31 @@ func TestFileIOPostgresTenantIsolation(t *testing.T) {
 	case <-f.ctx.Done():
 		t.Fatal("writer never reached gate")
 	}
-	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
 	defer cancel()
 	contender := f.svc[1]
-	_, err = contender.Write(ctx, f.auth, "other", "/same.txt", "other-project", "utf-8", 0, files.WriteModeTruncate)
-	requireRetryableTenantBusy(t, err)
-	_, err = contender.Write(ctx, f.auth, files.DefaultProject, "/default.txt", "default", "utf-8", 0, files.WriteModeTruncate)
-	requireRetryableTenantBusy(t, err)
-	_, err = contender.Write(files.WithPhysicalProjects(ctx), f.auth, "other", "/local.txt", "local", "utf-8", 0, files.WriteModeTruncate)
-	requireRetryableTenantBusy(t, err)
-	_, err = contender.Delete(ctx, f.auth, "race", "/restore.txt", false)
-	requireRetryableTenantBusy(t, err)
-	_, err = contender.Rename(ctx, f.auth, files.RenameRequest{Project: "race", FromPath: "/restore.txt", TargetProject: "other", ToPath: "/moved.txt"})
-	requireRetryableTenantBusy(t, err)
-	_, err = contender.RestoreVersion(restoreCtx, f.auth, "race", "/restore.txt", history[0].ID)
-	requireRetryableTenantBusy(t, err)
+	// These are six independent admission calls under the same held lock.
+	// Run them together so they each get the full wait budget without taking 30s.
+	for _, err := range parallelRaceCalls(t, ctx, 6, func(i int) error {
+		var err error
+		switch i {
+		case 0:
+			_, err = contender.Write(ctx, f.auth, "other", "/same.txt", "other-project", "utf-8", 0, files.WriteModeTruncate)
+		case 1:
+			_, err = contender.Write(ctx, f.auth, files.DefaultProject, "/default.txt", "default", "utf-8", 0, files.WriteModeTruncate)
+		case 2:
+			_, err = contender.Write(files.WithPhysicalProjects(ctx), f.auth, "other", "/local.txt", "local", "utf-8", 0, files.WriteModeTruncate)
+		case 3:
+			_, err = contender.Delete(ctx, f.auth, "race", "/restore.txt", false)
+		case 4:
+			_, err = contender.Rename(ctx, f.auth, files.RenameRequest{Project: "race", FromPath: "/restore.txt", TargetProject: "other", ToPath: "/moved.txt"})
+		case 5:
+			_, err = contender.RestoreVersion(restoreCtx, f.auth, "race", "/restore.txt", history[0].ID)
+		}
+		return err
+	}) {
+		requireRetryableTenantBusy(t, err)
+	}
 
 	other := files.AuthContext{APIKeyHash: strings.Repeat("b", 64)}
 	_, err = contender.Write(ctx, other, "race", "/same.txt", "other-tenant", "utf-8", 0, files.WriteModeTruncate)

@@ -584,7 +584,10 @@
       "TestFreshCredentialReachesPendingRefresh",
       "TestSummaryRefreshSurvivesRenameRoundTrip",
       "TestSearchLiteralPathPrefixSQLite",
-      "TestTenantLockAttemptsOnceAndReturnsBusy",
+      "TestTenantLockReturnsRetryableBusyAfterAdmissionBudget",
+      "TestTenantLockDoesNotRetryCallbackFailure",
+      "TestTenantLockDoesNotClassifyInternalTimeoutAsCallerTimeout",
+      "TestFileWriteWaitsForShortTenantContentionSQLite",
       "TestTenantLockKeyUsesSeparateNamespace",
       "TestTenantLockDoesNotClassifyCommitFailureAsBusy",
       "TestDefaultCreateNeverUsesStaleNamespaceSQLite"

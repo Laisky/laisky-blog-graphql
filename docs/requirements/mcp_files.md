@@ -368,7 +368,7 @@ Default candidate counts are `30 + 30`, configurable in the service configuratio
 - Sequential consistency for mutations under one authenticated `apikey_hash` is required across all instances.
 - Write, delete, rename, and restore hold one PostgreSQL transaction-scoped advisory lock keyed by the tenant before any namespace or precondition read. Cross-project, explicit `@DEFAULT` and physical-only writes use the same lock.
 - PostgreSQL uses one `pg_try_advisory_xact_lock` attempt in a READ COMMITTED transaction; SQLite uses database write intent before mutation reads.
-- Definite pre-mutation contention returns retryable `RESOURCE_BUSY`. Retry with the original preconditions and short randomized backoff. A `VERSION_CONFLICT` requires a fresh read and recalculation. An unknown commit result must not be reported as retryable busy.
+- Wait up to five seconds for definite pre-mutation write-lock contention, then return retryable `RESOURCE_BUSY`. Retry with the original preconditions and short randomized backoff. A `VERSION_CONFLICT` requires a fresh read and recalculation. An unknown commit result must not be reported as retryable busy.
 - Read/stat/list/history/search do not acquire advisory locks; multi-statement view reads use a consistent snapshot.
 - `file_read` and `file_list` observe committed writes only.
 - `file_search` is eventually consistent for indexing visibility.

@@ -14,14 +14,14 @@ import (
 // mutation reads. FileIO accepts database/sql pools whose BeginTx can be
 // deferred or immediate, so explicitly promote a deferred transaction without
 // changing any rows or adding a lock table.
-func withSQLiteWriteIntent(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
-	conn, err := db.Conn(ctx)
+func withSQLiteWriteIntent(ctx, admission context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	conn, err := db.Conn(admission)
 	if err != nil {
 		return errors.Wrap(err, "reserve SQLite mutation connection")
 	}
 	defer func() { _ = conn.Close() }()
 	var timeout int
-	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+	if err := conn.QueryRowContext(admission, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
 		return errors.Wrap(err, "read SQLite mutation busy timeout")
 	}
 	// SQLite PRAGMA assignment does not support bind parameters.
@@ -36,7 +36,7 @@ func withSQLiteWriteIntent(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) 
 		}
 	}()
 
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
+	if _, err := conn.ExecContext(admission, "PRAGMA busy_timeout=0"); err != nil {
 		return errors.Wrap(err, "set SQLite nonblocking admission")
 	}
 
@@ -46,10 +46,10 @@ func withSQLiteWriteIntent(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) 
 	}
 	defer func() { _ = tx.Rollback() }()
 	// system_owner-checked: this zero-row statement acquires write intent without touching any tenant or system row.
-	if _, err := tx.ExecContext(ctx, `UPDATE mcp_files SET id = id WHERE 0`); err != nil {
+	if _, err := tx.ExecContext(admission, `UPDATE mcp_files SET id = id WHERE 0`); err != nil {
 		return sqliteWriteAdmissionError(err)
 	}
-	if _, err := tx.ExecContext(ctx, restore); err != nil {
+	if _, err := tx.ExecContext(admission, restore); err != nil {
 		return errors.Wrap(err, "restore SQLite busy timeout")
 	}
 	restored = true
@@ -64,7 +64,7 @@ func sqliteWriteAdmissionError(err error) error {
 	msg := err.Error()
 	if msg == "database is locked" || msg == "database table is locked" || strings.HasPrefix(msg, "database table is locked: ") ||
 		msg == "database schema is locked" || strings.HasPrefix(msg, "database schema is locked: ") {
-		return NewError(ErrCodeResourceBusy, "resource busy", true)
+		return errTenantLockContended
 	}
 	return errors.Wrap(err, "acquire SQLite write intent")
 }

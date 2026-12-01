@@ -41,7 +41,7 @@ func (h *filesHTTPHandler) handleListProjects(w http.ResponseWriter, r *http.Req
 	}
 	result, err := h.service.ListProjects(ctx, toFilesAuth(authCtx), query.Get("q"), query.Get("after"), limit)
 	if err != nil {
-		h.writeFileError(w, logger, err, "list file projects")
+		h.writeFileError(r.Context(), w, logger, err, "list file projects")
 		return
 	}
 	h.writeJSON(w, result)

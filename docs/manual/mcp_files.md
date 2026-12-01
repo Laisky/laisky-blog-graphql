@@ -567,7 +567,9 @@ Success response example:
 - `PERMISSION_DENIED`: missing permission or forbidden operation (for example root delete)
 - `PAYLOAD_TOO_LARGE`: write payload exceeds limit
 - `QUOTA_EXCEEDED`: project storage quota exceeded
-- `RESOURCE_BUSY`: the mutation was rejected before changing any files. Retry with short randomized backoff and the same preconditions. A version conflict requires a fresh read; do not assume an interrupted or ambiguous write can be replayed.
+- `RESOURCE_BUSY`: the write lock did not become available within five seconds. The mutation did not change any files. Retry with short randomized backoff and the same preconditions. A version conflict requires a fresh read; do not assume an interrupted or ambiguous write can be replayed.
+- `REQUEST_CANCELED` / `REQUEST_TIMEOUT`: the caller canceled or reached its own request deadline before the mutation began. These non-retryable responses are distinct from lock contention. The HTTP route returns 408 if it can still respond, and sends no error body on client disconnect.
+- An internal mutation failure is not a safe replay signal. If a commit might have reached the database, read the current file/version before deciding what to do next.
 - `SEARCH_BACKEND_ERROR`: search backend unavailable or disabled
 
 ## 7. Minimal end-to-end flow

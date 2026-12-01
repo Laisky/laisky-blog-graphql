@@ -681,12 +681,17 @@ use independent locks.
 
 ### 10.2 Mutation Admission
 
-Begin a READ COMMITTED PostgreSQL transaction and attempt one namespaced
-`pg_try_advisory_xact_lock` keyed by the API-key hash before any namespace or
-precondition reads. A failed admission rolls back immediately with retryable
-`RESOURCE_BUSY`. The same lock covers validation, writes, snapshots and outbox
-changes until commit or rollback. SQLite takes database write intent before any
-mutation reads; admission contention likewise returns retryable `RESOURCE_BUSY`.
+PostgreSQL probes its namespaced, transaction-level advisory lock at READ
+COMMITTED, keyed by the API-key hash, before any namespace or precondition read.
+The same lock covers validation, writes, snapshots and outbox changes until
+commit or rollback. SQLite acquires database write intent before any mutation
+reads. A contended probe rolls back and returns its connection before pausing
+with randomized backoff. After five seconds, return retryable `RESOURCE_BUSY`.
+Caller cancellation ends the wait sooner without reporting contention. Before
+admission, it is a non-retryable `REQUEST_CANCELED` or `REQUEST_TIMEOUT`, not
+an infrastructure incident. Dedicated HTTP uses 408 for a deliverable deadline
+response and skips the response body on a disconnected request. The admission
+deadline does not limit an admitted mutation.
 
 Clients may retry definite admission rejections with short randomized backoff and
 unchanged preconditions. A `VERSION_CONFLICT` requires another read and recomputing
@@ -971,7 +976,7 @@ Use `github.com/stretchr/testify/require` throughout.
 - directory conflict rules
 - error-code mapping
 - redaction helpers
-- nonblocking admission and ambiguous-commit behavior (sqlmock)
+- bounded admission and ambiguous-commit behavior (sqlmock)
 
 ### 17.2 Service-Level Tests
 
@@ -1075,7 +1080,7 @@ The implementation is done only when all are true:
 
 1. All seven tools are available and PRD behavior matches exactly.
 2. Tenant isolation is enforced by `apikey_hash` in every read/write/search/index path.
-3. Mutation paths use one nonblocking tenant-level advisory transaction lock -> `RESOURCE_BUSY`.
+3. Mutation paths use one tenant-level advisory transaction lock; bounded nonblocking probes release the connection between attempts and return `RESOURCE_BUSY` after five seconds.
 4. Outbox worker indexing is operational with retries and dedupe.
 5. `file_search` never returns deleted files and supports rerank fallback.
 6. Error codes are machine-stable and used consistently.
