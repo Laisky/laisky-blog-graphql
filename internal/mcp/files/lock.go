@@ -52,7 +52,7 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 		return fn(tx)
 	}
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := callerAdmissionCause(ctx); err != nil {
 			return callerAdmissionError(err)
 		}
 		// The poll timer can wake before the context timer delivers its signal.
@@ -72,7 +72,7 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 		}
 		// database/sql can already have rolled back this private transaction
 		// when a caller context ends during its probe.
-		if cause := ctx.Err(); cause != nil && (errors.Is(err, cause) || errors.Is(err, errTenantLockContended) || errors.Is(err, sql.ErrTxDone)) {
+		if cause := callerAdmissionCause(ctx); cause != nil && (errors.Is(err, cause) || errors.Is(err, errTenantLockContended) || errors.Is(err, sql.ErrTxDone)) {
 			return callerAdmissionError(cause)
 		}
 		if !errors.Is(err, errTenantLockContended) {
@@ -92,6 +92,18 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 		}
 		timer.Stop()
 	}
+}
+
+// callerAdmissionCause distinguishes the caller's own deadline from the
+// service's wait budget even if the caller timer has not signaled yet.
+func callerAdmissionCause(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func tryPostgresTenantLock(ctx, admission context.Context, db *sql.DB, apiKeyHash string, fn func(*sql.Tx) error) error {

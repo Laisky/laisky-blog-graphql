@@ -96,6 +96,29 @@ func TestTenantLockDoesNotClassifyInternalTimeoutAsCallerTimeout(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+type unsignaledCallerDeadline struct {
+	context.Context
+	deadline time.Time
+}
+
+func (ctx unsignaledCallerDeadline) Deadline() (time.Time, bool) { return ctx.deadline, true }
+
+func TestTenantLockRecognizesElapsedCallerDeadlineBeforeTimerSignal(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := unsignaledCallerDeadline{Context: context.Background(), deadline: time.Now().Add(-time.Second)}
+	calls := 0
+	err = (DefaultLockProvider{}).WithTenantLock(ctx, db, true, "a", func(*sql.Tx) error {
+		calls++
+		return nil
+	})
+	require.True(t, IsCode(err, ErrCodeRequestTimeout))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Zero(t, calls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestTenantLockKeyUsesSeparateNamespace(t *testing.T) {
 	seen := make(map[int64]struct{})
 	for _, identity := range []string{"tenant-alpha", "tenant-beta", "tenant-gamma", "tenant-delta"} {
