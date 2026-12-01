@@ -37,12 +37,16 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 	}
 	admission, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	deadline, _ := admission.Deadline()
 	contended := false
 	admitted := false
 	interval := 20 * time.Millisecond
 	mutate := func(tx *sql.Tx) error {
 		if err := admission.Err(); err != nil {
 			return err
+		}
+		if !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
 		}
 		admitted = true
 		return fn(tx)
@@ -51,7 +55,8 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 		if err := ctx.Err(); err != nil {
 			return callerAdmissionError(err)
 		}
-		if contended && admission.Err() != nil {
+		// The poll timer can wake before the context timer delivers its signal.
+		if contended && !time.Now().Before(deadline) {
 			return NewError(ErrCodeResourceBusy, "resource busy", true)
 		}
 
@@ -65,11 +70,13 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 			// Mutation and commit outcomes are never retried or reclassified.
 			return err
 		}
-		if cause := ctx.Err(); cause != nil && (errors.Is(err, cause) || errors.Is(err, errTenantLockContended)) {
+		// database/sql can already have rolled back this private transaction
+		// when a caller context ends during its probe.
+		if cause := ctx.Err(); cause != nil && (errors.Is(err, cause) || errors.Is(err, errTenantLockContended) || errors.Is(err, sql.ErrTxDone)) {
 			return callerAdmissionError(cause)
 		}
 		if !errors.Is(err, errTenantLockContended) {
-			if contended && admission.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
+			if contended && !time.Now().Before(deadline) && errors.Is(err, context.DeadlineExceeded) {
 				return NewError(ErrCodeResourceBusy, "resource busy", true)
 			}
 			return &mutationFailureError{phase: "admit mutation", cause: err}
@@ -78,7 +85,7 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 		// Each try has already returned its connection before we sleep.
 		delay := interval + rand.N(interval) //nolint:gosec // scheduling jitter
 		interval = min(interval*2, 100*time.Millisecond)
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(min(delay, time.Until(deadline)))
 		select {
 		case <-timer.C:
 		case <-admission.Done():
