@@ -83,7 +83,7 @@ func (h *filesHTTPHandler) handleListVersions(w http.ResponseWriter, r *http.Req
 	query := r.URL.Query()
 	versions, err := h.service.ListVersions(ctx, toFilesAuth(authCtx), query.Get("project"), query.Get("path"))
 	if err != nil {
-		h.writeFileError(w, logger, err, "list file versions")
+		h.writeFileError(r.Context(), w, logger, err, "list file versions")
 		return
 	}
 	items := make([]map[string]any, 0, len(versions))
@@ -115,7 +115,7 @@ func (h *filesHTTPHandler) handleReadVersion(w http.ResponseWriter, r *http.Requ
 	query := r.URL.Query()
 	version, err := h.service.ReadVersion(ctx, toFilesAuth(authCtx), query.Get("project"), query.Get("path"), versionID)
 	if err != nil {
-		h.writeFileError(w, logger, err, "read file version")
+		h.writeFileError(r.Context(), w, logger, err, "read file version")
 		return
 	}
 	encoding, content := encodingUTF8, string(version.Content)
@@ -155,12 +155,12 @@ func (h *filesHTTPHandler) handleRestoreVersion(w http.ResponseWriter, r *http.R
 	auth := toFilesAuth(authCtx)
 	ctx, err = conditionalFileHTTPContext(ctx, r, auth, payload.Project, payload.Path, FileOperationRestore)
 	if err != nil {
-		h.writeFileError(w, logger, err, "validate restore precondition")
+		h.writeFileError(r.Context(), w, logger, err, "validate restore precondition")
 		return
 	}
 	result, err := h.restoreHTTPFile(ctx, auth, payload.Project, payload.Path, versionID)
 	if err != nil {
-		h.writeFileError(w, logger, err, "restore file version")
+		h.writeFileError(r.Context(), w, logger, err, "restore file version")
 		return
 	}
 	w.Header().Set("ETag", `"`+result.Version+`"`)
@@ -193,12 +193,12 @@ func (h *filesHTTPHandler) handlePutFile(w http.ResponseWriter, r *http.Request)
 	auth := toFilesAuth(authCtx)
 	ctx, err = conditionalFileHTTPContext(ctx, r, auth, payload.Project, payload.Path, FileOperationWrite)
 	if err != nil {
-		h.writeFileError(w, logger, err, "validate write precondition")
+		h.writeFileError(r.Context(), w, logger, err, "validate write precondition")
 		return
 	}
 	result, err := h.writeHTTPFile(ctx, auth, payload.Project, payload.Path, payload.Content)
 	if err != nil {
-		h.writeFileError(w, logger, err, "write file")
+		h.writeFileError(r.Context(), w, logger, err, "write file")
 		return
 	}
 	w.Header().Set("ETag", `"`+result.Version+`"`)
@@ -227,7 +227,15 @@ func toFilesAuth(authCtx *mcpauth.Context) AuthContext {
 }
 
 // writeFileError converts a service error to an HTTP response.
-func (h *filesHTTPHandler) writeFileError(w http.ResponseWriter, logger logSDK.Logger, err error, action string) {
+func (h *filesHTTPHandler) writeFileError(ctx context.Context, w http.ResponseWriter, logger logSDK.Logger, err error, action string) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		var failure *mutationFailureError
+		if IsExpectedError(err) || errors.As(err, &failure) {
+			// The peer disconnected. An unexpected mutation failure has
+			// already been logged with redacted transaction-phase data.
+			return
+		}
+	}
 	if typed, ok := AsError(err); ok {
 		status := http.StatusInternalServerError
 		switch typed.Code {
@@ -254,6 +262,8 @@ func (h *filesHTTPHandler) writeFileError(w http.ResponseWriter, logger logSDK.L
 			status = http.StatusInternalServerError
 		case ErrCodeResourceBusy:
 			status = http.StatusConflict
+		case ErrCodeRequestCanceled, ErrCodeRequestTimeout:
+			status = http.StatusRequestTimeout
 		}
 		h.writeErrorWithLogger(w, logger, status, typed.Message)
 		return

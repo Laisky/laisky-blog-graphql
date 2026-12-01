@@ -46,7 +46,10 @@ func TestTenantLockDoesNotClassifyCommitFailureAsBusy(t *testing.T) {
 		return nil
 	})
 	require.ErrorContains(t, err, "commit mutation transaction")
-	require.False(t, IsCode(err, ErrCodeResourceBusy))
+	wire, ok := AsError(err)
+	require.True(t, ok)
+	require.Equal(t, ErrCodeSearchBackend, wire.Code)
+	require.False(t, wire.Retryable)
 	require.Equal(t, 1, calls)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -68,6 +71,28 @@ func TestTenantLockDoesNotRetryCallbackFailure(t *testing.T) {
 	require.ErrorIs(t, err, callbackErr)
 	require.False(t, IsCode(err, ErrCodeResourceBusy))
 	require.Equal(t, 1, calls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestTenantLockDoesNotClassifyInternalTimeoutAsCallerTimeout(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT pg_try_advisory_xact_lock").WithArgs(tenantLockKey("a")).
+		WillReturnError(context.DeadlineExceeded)
+	mock.ExpectRollback()
+	calls := 0
+	err = (DefaultLockProvider{}).WithTenantLock(context.Background(), db, true, "a", func(*sql.Tx) error {
+		calls++
+		return nil
+	})
+	wire, ok := AsError(err)
+	require.True(t, ok)
+	require.Equal(t, ErrCodeSearchBackend, wire.Code)
+	require.False(t, wire.Retryable)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Zero(t, calls)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

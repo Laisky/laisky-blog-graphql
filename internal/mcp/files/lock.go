@@ -3,9 +3,12 @@ package files
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"hash/fnv"
 	"math/rand/v2"
 	"time"
+
+	"github.com/Laisky/zap"
 
 	errors "github.com/Laisky/errors/v2"
 )
@@ -46,7 +49,7 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return callerAdmissionError(err)
 		}
 		if contended && admission.Err() != nil {
 			return NewError(ErrCodeResourceBusy, "resource busy", true)
@@ -62,14 +65,14 @@ func withTenantLockWait(ctx context.Context, db *sql.DB, isPostgres bool, apiKey
 			// Mutation and commit outcomes are never retried or reclassified.
 			return err
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cause := ctx.Err(); cause != nil && (errors.Is(err, cause) || errors.Is(err, errTenantLockContended)) {
+			return callerAdmissionError(cause)
 		}
 		if !errors.Is(err, errTenantLockContended) {
 			if contended && admission.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
 				return NewError(ErrCodeResourceBusy, "resource busy", true)
 			}
-			return err
+			return &mutationFailureError{phase: "admit mutation", cause: err}
 		}
 		contended = true
 		// Each try has already returned its connection before we sleep.
@@ -107,18 +110,61 @@ func tryPostgresTenantLock(ctx, admission context.Context, db *sql.DB, apiKeyHas
 	return finishMutation(tx, fn)
 }
 
+// mutationFailureError is an unexpected transaction failure, not a safe replay.
+type mutationFailureError struct {
+	phase string
+	cause error
+}
+
+func (e *mutationFailureError) Error() string { return e.phase }
+func (e *mutationFailureError) Unwrap() error { return e.cause }
+
 // finishMutation runs the callback and commits; no post-admission failure is
 // converted into retryable contention. The caller always defers rollback.
 func finishMutation(tx *sql.Tx, fn func(tx *sql.Tx) error) error {
 	if err := fn(tx); err != nil {
-		return errors.WithStack(normalizeRevisionError(err))
+		err = normalizeRevisionError(err)
+		if IsExpectedError(err) {
+			return errors.WithStack(err)
+		}
+		return &mutationFailureError{phase: "execute mutation transaction", cause: err}
 	}
-	return errors.Wrap(tx.Commit(), "commit mutation transaction")
+	if err := tx.Commit(); err != nil {
+		return &mutationFailureError{phase: "commit mutation transaction", cause: err}
+	}
+	return nil
 }
 
 // withTenantLock routes all namespace writers through the same transaction.
 func (s *Service) withTenantLock(ctx context.Context, apiKeyHash string, fn func(tx *sql.Tx) error) error {
-	return s.lockProvider.WithTenantLock(ctx, s.db, s.isPostgres, apiKeyHash, fn)
+	err := s.lockProvider.WithTenantLock(ctx, s.db, s.isPostgres, apiKeyHash, fn)
+	var failure *mutationFailureError
+	if errors.As(err, &failure) {
+		fields := []zap.Field{zap.String("phase", failure.phase), zap.String("cause_kind", mutationFailureKind(failure.cause))}
+		var sqlError interface{ SQLState() string }
+		if errors.As(failure, &sqlError) {
+			fields = append(fields, zap.String("sqlstate", sqlError.SQLState()))
+		}
+		s.LoggerFromContext(ctx).Error("file mutation transaction failed", fields...)
+	}
+	return err
+}
+
+// mutationFailureKind provides a safe diagnostic without logging driver details,
+// SQL text, or values from a rejected row.
+func mutationFailureKind(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, driver.ErrBadConn), errors.Is(err, sql.ErrConnDone):
+		return "connection_unavailable"
+	case errors.Is(err, sql.ErrTxDone):
+		return "transaction_closed"
+	default:
+		return "database_failure"
+	}
 }
 
 // tenantLockKey maps an opaque tenant ID to a PostgreSQL scheduling key, not

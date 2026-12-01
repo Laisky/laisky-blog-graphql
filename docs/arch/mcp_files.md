@@ -687,8 +687,11 @@ The same lock covers validation, writes, snapshots and outbox changes until
 commit or rollback. SQLite acquires database write intent before any mutation
 reads. A contended probe rolls back and returns its connection before pausing
 with randomized backoff. After five seconds, return retryable `RESOURCE_BUSY`.
-Caller cancellation ends the wait sooner without reporting contention. The
-admission deadline does not limit an admitted mutation.
+Caller cancellation ends the wait sooner without reporting contention. Before
+admission, it is a non-retryable `REQUEST_CANCELED` or `REQUEST_TIMEOUT`, not
+an infrastructure incident. Dedicated HTTP uses 408 for a deliverable deadline
+response and skips the response body on a disconnected request. The admission
+deadline does not limit an admitted mutation.
 
 Clients may retry definite admission rejections with short randomized backoff and
 unchanged preconditions. A `VERSION_CONFLICT` requires another read and recomputing

@@ -24,6 +24,7 @@ import (
 
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp"
 	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
+	"github.com/Laisky/laisky-blog-graphql/internal/mcp/files"
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/userrequests"
 	blog "github.com/Laisky/laisky-blog-graphql/internal/web/blog/controller"
 	"github.com/Laisky/laisky-blog-graphql/library/billing/oneapi"
@@ -351,7 +352,7 @@ func RunServerContext(ctx context.Context, addr string, resolver *Resolver) erro
 		}
 
 		errMsg := originErr.Error()
-		isClientSideErr, reason := classifyGraphQLClientError(errMsg)
+		isClientSideErr, reason := classifyGraphQLPresentedError(originErr)
 		fields := []zap.Field{
 			zap.Error(originErr),
 			zap.String("classification", reason),
@@ -830,6 +831,15 @@ func isCarrierGradeNatIPv4(ip net.IP) bool {
 	}
 
 	return ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127
+}
+
+// classifyGraphQLPresentedError honors FileIO's typed policy before the
+// legacy message classifier for unrelated GraphQL fields.
+func classifyGraphQLPresentedError(err error) (bool, string) {
+	if typed, ok := files.AsError(err); ok {
+		return files.IsExpectedError(typed), string(typed.Code)
+	}
+	return classifyGraphQLClientError(err.Error())
 }
 
 // classifyGraphQLClientError classifies a GraphQL error message into client-side or server-side.

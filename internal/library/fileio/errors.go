@@ -24,15 +24,21 @@ func graphQLError(err error, action string) error {
 		return nil
 	}
 	if resolveErr, ok := mcpplugin.AsResolveError(err); ok {
-		return withExtensions(resolveErr.Error(), map[string]any{
+		gqlErr := withExtensions(resolveErr.Error(), map[string]any{
 			fieldCode: string(files.ErrCodeInvalidArgument), fieldRetryable: false,
 			"available_plugins": resolveErr.Available,
 		})
+		gqlErr.Err = files.NewError(files.ErrCodeInvalidArgument, resolveErr.Error(), false)
+		return gqlErr
 	}
 	if typed, ok := files.AsError(err); ok {
-		return withExtensions(typed.Message, map[string]any{
+		gqlErr := withExtensions(typed.Message, map[string]any{
 			fieldCode: string(typed.Code), fieldRetryable: typed.Retryable,
 		})
+		// Keep the typed, sanitized error for the production error presenter;
+		// gqlparser's MarshalJSON excludes Err from the response.
+		gqlErr.Err = typed
+		return gqlErr
 	}
 	if typed, ok := mcpmemory.AsError(err); ok {
 		return withExtensions(typed.Message, map[string]any{
@@ -46,7 +52,7 @@ func graphQLError(err error, action string) error {
 }
 
 // withExtensions builds the GraphQL error carrying the shared error contract.
-func withExtensions(message string, extensions map[string]any) error {
+func withExtensions(message string, extensions map[string]any) *gqlerror.Error {
 	gqlErr := gqlerror.Errorf("%s", message)
 	gqlErr.Extensions = extensions
 	return gqlErr

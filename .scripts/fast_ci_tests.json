@@ -586,6 +586,7 @@
       "TestSearchLiteralPathPrefixSQLite",
       "TestTenantLockReturnsRetryableBusyAfterAdmissionBudget",
       "TestTenantLockDoesNotRetryCallbackFailure",
+      "TestTenantLockDoesNotClassifyInternalTimeoutAsCallerTimeout",
       "TestFileWriteWaitsForShortTenantContentionSQLite",
       "TestTenantLockKeyUsesSeparateNamespace",
       "TestTenantLockDoesNotClassifyCommitFailureAsBusy",
