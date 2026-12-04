@@ -235,19 +235,23 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		return err
 	}
 
+	if len(mutations) == 0 && guard == nil {
+		// A snapshot-only operation does not reserve an ID or create audit
+		// state. Reject reuse of an ID previously used by a mutating commit.
+		return s.withReadSnapshot(ctx, true, func(q sqlQueryer) error {
+			replayed, err := lookupAtomicOutcome(ctx, q, auth, project, requestID, digest)
+			if replayed || err != nil {
+				return err
+			}
+			return checkAtomicScopeRevision(ctx, q, auth, project, root, revision)
+		})
+	}
+
 	ctx = contextWithSystemOwner(WithPhysicalProjects(ctx), "")
 	return s.withTenantLock(ctx, auth.APIKeyHash, func(tx *sql.Tx) error {
-		var prior string
-		err := tx.QueryRowContext(ctx, `SELECT digest FROM mcp_file_atomic_receipts WHERE apikey_hash = $1 AND project = $2 AND request_id = $3`,
-			auth.APIKeyHash, project, requestID).Scan(&prior)
-		if err == nil {
-			if prior != digest {
-				return NewError(ErrCodeInvalidArgument, "atomic request ID was used with a different payload", false)
-			}
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return errors.Wrap(err, "read atomic commit outcome")
+		replayed, err := lookupAtomicOutcome(ctx, tx, auth, project, requestID, digest)
+		if replayed || err != nil {
+			return err
 		}
 
 		apply := func() error {
@@ -268,6 +272,22 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 			auth.APIKeyHash, project, requestID, digest)
 		return errors.Wrap(err, "record atomic commit outcome")
 	})
+}
+
+func lookupAtomicOutcome(ctx context.Context, q sqlQueryer, auth AuthContext, project, requestID, digest string) (bool, error) {
+	var prior string
+	err := q.QueryRowContext(ctx, `SELECT digest FROM mcp_file_atomic_receipts WHERE apikey_hash = $1 AND project = $2 AND request_id = $3`,
+		auth.APIKeyHash, project, requestID).Scan(&prior)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, errors.Wrap(err, "read atomic commit outcome")
+	case prior != digest:
+		return false, NewError(ErrCodeInvalidArgument, "atomic request ID was used with a different payload", false)
+	default:
+		return true, nil
+	}
 }
 
 func atomicWriteMode(operation string) WriteMode {

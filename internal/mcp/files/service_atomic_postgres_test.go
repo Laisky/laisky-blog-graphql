@@ -239,3 +239,23 @@ func TestAtomicPostgresAdditiveUpgradePreservesLegacyRowsAndLedger(t *testing.T)
 	require.Equal(t, "new ordinary writer value", f.read(project, root+"/existing"))
 	require.NoError(t, RunMigrations(f.ctx, f.svc.db, nil), "warm migration must remain repeatable")
 }
+
+func TestAtomicPostgresSnapshotOnlyDoesNotWriteOrWaitForWriter(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	project, root := "demo", "/memory/read"
+	f.put(project, root+"/file", "one")
+	snapshot := snapshotAtomic(t, f, project, root)
+	tx, err := f.svc.db.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(f.ctx, "SELECT pg_advisory_xact_lock($1)", tenantLockKey(f.auth.APIKeyHash))
+	require.NoError(t, err)
+	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, "readonly", nil))
+	var count int
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT COUNT(*) FROM mcp_file_atomic_receipts").Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, tx.Rollback())
+	f.put(project, root+"/file", "two")
+	err = f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, "readonly", nil)
+	require.True(t, IsCode(err, ErrCodeVersionConflict), "%v", err)
+}
