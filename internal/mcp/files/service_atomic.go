@@ -48,6 +48,19 @@ type AtomicMutation struct {
 // SupportsAtomic reports whether the FileIO backend provides atomic batches.
 func (s *Service) SupportsAtomic() bool { return s.isPostgres }
 
+// SupportsAtomicOnDatabase verifies the backend shares the native SQL
+// transaction that a server-internal domain guard expects to join.
+func (s *Service) SupportsAtomicOnDatabase(db *sql.DB) bool {
+	return s.SupportsAtomic() && s.db == db
+}
+
+// AtomicCommitOutcomeUnknown reports an error from COMMIT itself. Mutations
+// rolled back before reaching COMMIT are not uncertain.
+func AtomicCommitOutcomeUnknown(err error) bool {
+	var failure *mutationFailureError
+	return errors.As(err, &failure) && failure.phase == "commit mutation transaction"
+}
+
 // SnapshotAtomic reads both the namespace token and metadata on a single
 // server-side database snapshot. The transaction ends before any caller work.
 func (s *Service) SnapshotAtomic(ctx context.Context, auth AuthContext, project, root string) (AtomicSnapshot, error) {
@@ -164,6 +177,26 @@ func atomicDigest(value any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// ValidateAtomicRevision closes a staged read at a stable physical revision
+// without taking writer admission or leaving a commit receipt for a read.
+func (s *Service) ValidateAtomicRevision(ctx context.Context, auth AuthContext, project, root, revision string) error {
+	if err := s.validateAtomicScope(auth, project, root); err != nil {
+		return err
+	}
+	return checkAtomicScopeRevision(ctx, s.db, auth, project, root, revision)
+}
+
+func checkAtomicScopeRevision(ctx context.Context, q sqlQueryer, auth AuthContext, project, root, revision string) error {
+	actual, err := atomicScopeRevision(ctx, q, auth.APIKeyHash, project, root)
+	if err != nil {
+		return err
+	}
+	if actual != revision {
+		return NewError(ErrCodeVersionConflict, "atomic namespace changed; re-read and recompute the batch", false)
+	}
+	return nil
+}
+
 // CommitAtomic admits quota and applies all file changes plus a durable success
 // receipt in the same tenant mutation transaction. Retry an uncertain result
 // only with the same request ID and payload, never as a new blind write.
@@ -218,12 +251,8 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		}
 
 		apply := func() error {
-			actual, err := atomicScopeRevision(ctx, tx, auth.APIKeyHash, project, root)
-			if err != nil {
+			if err := checkAtomicScopeRevision(ctx, tx, auth, project, root, revision); err != nil {
 				return err
-			}
-			if actual != revision {
-				return NewError(ErrCodeVersionConflict, "atomic namespace changed; re-read and recompute the batch", false)
 			}
 			return s.applyAtomicMutations(ctx, tx, auth, project, mutations)
 		}

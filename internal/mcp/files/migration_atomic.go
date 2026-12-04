@@ -52,16 +52,16 @@ var atomicSchemaStatements = []string{
 	// or maintenance SQL always touch the correct schema, not a shared table.
 	`CREATE FUNCTION mcp_file_touch_atomic_clock(holder TEXT, layer TEXT, name TEXT)
 	RETURNS void LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-	DECLARE ancestor TEXT := name;
 	BEGIN
-		WHILE ancestor <> '' LOOP
-			INSERT INTO mcp_file_atomic_clocks AS c (apikey_hash, project, path, object_revision, subtree_revision)
-			VALUES (holder, layer, ancestor, CASE WHEN ancestor = name THEN 1 ELSE 0 END, 1)
-			ON CONFLICT (apikey_hash, project, path) DO UPDATE SET
-				object_revision = c.object_revision + EXCLUDED.object_revision,
-				subtree_revision = c.subtree_revision + 1;
-			ancestor := regexp_replace(ancestor, '/[^/]+$', '');
-		END LOOP;
+		WITH split AS (SELECT string_to_array(substring(name FROM 2), '/') AS parts)
+		INSERT INTO mcp_file_atomic_clocks AS c (apikey_hash, project, path, object_revision, subtree_revision)
+		SELECT holder, layer, '/' || array_to_string(parts[1:n], '/'),
+			CASE WHEN n = cardinality(parts) THEN 1 ELSE 0 END, 1
+		FROM split, generate_series(1, cardinality(parts)) AS p(n)
+		WHERE left(name, 1) = '/' ORDER BY n
+		ON CONFLICT (apikey_hash, project, path) DO UPDATE SET
+			object_revision = c.object_revision + EXCLUDED.object_revision,
+			subtree_revision = c.subtree_revision + 1;
 	END $$`,
 	`CREATE FUNCTION mcp_file_track_atomic_clock() RETURNS trigger
 	LANGUAGE plpgsql SET search_path FROM CURRENT AS $$

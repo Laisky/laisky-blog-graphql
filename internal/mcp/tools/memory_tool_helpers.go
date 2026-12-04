@@ -202,6 +202,11 @@ func memoryToolErrorFromErr(err error) *mcp.CallToolResult {
 	}
 
 	if fileErr, fileErrOK := files.AsError(err); fileErrOK {
+		if fileErr.Code == files.ErrCodeVersionConflict {
+			// This high-level lifecycle request has no stale precondition from
+			// the caller; retry reruns its plan against the current snapshot.
+			return memoryToolErrorResult(mcpmemory.ErrCodeResourceBusy, fileErr.Message, true)
+		}
 		return memoryToolErrorResult(mapFileErrorCodeToMemory(fileErr.Code), fileErr.Message, fileErr.Retryable)
 	}
 
