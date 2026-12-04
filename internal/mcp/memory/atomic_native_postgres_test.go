@@ -38,10 +38,14 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 		InputItems: newTextItems("existing input"), OutputItems: newAssistantTextItems("existing answer"),
 	}
 	const runtimePath = "/memory/atomic/runtime/context/current.jsonl"
+	const metricsPath = "/memory/atomic/meta/metrics.json"
 	require.NoError(t, svc.AfterTurn(ctx, auth, req))
 	before, err := fs.Read(ctx, auth, req.Project, runtimePath, 0, -1)
 	require.NoError(t, err)
 	require.Contains(t, before.Content, "existing answer")
+	beforeMetrics, err := fs.Read(ctx, auth, req.Project, metricsPath, 0, -1)
+	require.NoError(t, err, "optional metrics still persist when there is room")
+	require.NotEmpty(t, beforeMetrics.Content)
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION reject_turn_completion() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN
 		IF NEW.turn_id = 'rollback' THEN RAISE EXCEPTION 'test guard failure'; END IF;
@@ -62,6 +66,9 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 	after, err := fs.Read(ctx, auth, req.Project, runtimePath, 0, -1)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "failed AfterTurn must not commit any runtime data or advance its version")
+	afterMetrics, err := fs.Read(ctx, auth, req.Project, metricsPath, 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, beforeMetrics, afterMetrics, "optional metrics must roll back with a failed required commit")
 
 	_, err = db.ExecContext(ctx, "DROP TRIGGER reject_turn_completion ON turn_guards")
 	require.NoError(t, err)
@@ -69,8 +76,14 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 	green, err := fs.Read(ctx, auth, req.Project, runtimePath, 0, -1)
 	require.NoError(t, err)
 	require.Equal(t, 1, strings.Count(green.Content, "new answer"))
+	finishedMetrics, err := fs.Read(ctx, auth, req.Project, metricsPath, 0, -1)
+	require.NoError(t, err)
+	require.NotEqual(t, beforeMetrics.Version, finishedMetrics.Version)
 	require.NoError(t, svc.AfterTurn(ctx, auth, req))
 	replay, err := fs.Read(ctx, auth, req.Project, runtimePath, 0, -1)
 	require.NoError(t, err)
 	require.Equal(t, green, replay)
+	replayedMetrics, err := fs.Read(ctx, auth, req.Project, metricsPath, 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, finishedMetrics, replayedMetrics, "replaying completed work must not record telemetry again")
 }
