@@ -10,7 +10,7 @@ require (
 	github.com/Laisky/gin-middlewares/v7 v7.0.3-0.20261028171254-114404b102a5
 	github.com/Laisky/go-config/v2 v2.0.0
 	github.com/Laisky/go-redis/v2 v2.0.2
-	github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141448-9aebf7d906f3
+	github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141605-51efb497ce7c
 	github.com/Laisky/zap v1.27.1-0.20261010181908-c0039128a331
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/avast/retry-go/v4 v4.7.0
