@@ -10,7 +10,8 @@ import (
 )
 
 const (
-	atomicStringSchema = "string"
+	atomicStringSchema  = "string"
+	atomicIntegerSchema = "integer"
 	// FileSnapshotAtomicToolName returns physical namespace metadata and a revision.
 	FileSnapshotAtomicToolName = "file_snapshot_atomic"
 	// FileCommitAtomicToolName applies a conditional atomic physical batch.
@@ -57,7 +58,7 @@ func (t FileAtomicTool) Definition() mcp.Tool {
 				"path":      map[string]any{schemaTypeKey: atomicStringSchema},
 				"operation": map[string]any{schemaTypeKey: atomicStringSchema, "enum": []string{"append", "overwrite", "truncate", "delete"}},
 				contentKey:  map[string]any{schemaTypeKey: atomicStringSchema},
-				"offset":    map[string]any{schemaTypeKey: "integer", "minimum": 0},
+				"offset":    map[string]any{schemaTypeKey: atomicIntegerSchema, "minimum": 0},
 				"optional":  map[string]any{schemaTypeKey: "boolean", "description": "May be omitted by the server without failing required writes."},
 			},
 		})), mcp.WithDestructiveHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true))
