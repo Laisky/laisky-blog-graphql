@@ -42,9 +42,15 @@ func RunMigrations(ctx context.Context, db *sql.DB, logger logSDK.Logger) error 
 	if err != nil {
 		return errors.Wrap(err, "detect database dialect")
 	}
-	return runFileMigrations(ctx, db, isPostgres, func(tx *sql.Tx, from int64) error {
+	if err := runFileMigrations(ctx, db, isPostgres, func(tx *sql.Tx, from int64) error {
 		return migrateFileSchema(ctx, tx, logger, isPostgres, from)
-	})
+	}); err != nil {
+		return err
+	}
+	if isPostgres {
+		return migrateAtomicFileIO(ctx, db)
+	}
+	return nil
 }
 
 // runFileMigrations checks before locking and rechecks after acquiring the
