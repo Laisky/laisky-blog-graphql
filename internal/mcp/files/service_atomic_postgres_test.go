@@ -201,3 +201,41 @@ func snapshotAtomic(t *testing.T, f *overlayFixture, project, root string) Atomi
 	require.NoError(t, err)
 	return out
 }
+
+func TestAtomicPostgresAdditiveUpgradePreservesLegacyRowsAndLedger(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	// This fixture uses a private, disposable schema. Remove only the new
+	// feature objects to reproduce a successful version-3 deployment before
+	// the rolling upgrade; the old FileIO tables and revision trigger remain.
+	_, err := f.svc.db.ExecContext(f.ctx, `
+		DROP TRIGGER mcp_file_track_atomic_clock ON mcp_files;
+		DROP FUNCTION mcp_file_track_atomic_clock();
+		DROP FUNCTION mcp_file_touch_atomic_clock(TEXT,TEXT,TEXT);
+		DROP TABLE mcp_file_atomic_clocks, mcp_file_atomic_receipts;`)
+	require.NoError(t, err)
+	root, project := "/memory/legacy", "demo"
+	f.put(project, root+"/existing", "old bytes")
+	readBefore, err := f.svc.Read(f.ctx, f.auth, project, root+"/existing", 0, -1)
+	require.NoError(t, err)
+	before, err := readFileMigrationVersion(f.ctx, f.svc.db, true, false)
+	require.NoError(t, err)
+	require.NoError(t, RunMigrations(f.ctx, f.svc.db, nil))
+	after, err := readFileMigrationVersion(f.ctx, f.svc.db, true, false)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "older deployed binaries continue to accept the core schema")
+	legacy, err := f.svc.Read(f.ctx, f.auth, project, root+"/existing", 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, readBefore, legacy, "migration does not rewrite files or their versions")
+
+	snap := snapshotAtomic(t, f, project, root)
+	require.Len(t, snap.Files, 1)
+	require.Equal(t, legacy.Version, snap.Files[0].Version)
+	// A still-running ordinary writer uses the same longstanding schema and
+	// statement shape. Its write invalidates a pending new-client snapshot.
+	f.put(project, root+"/existing", "new ordinary writer value")
+	err = f.svc.CommitAtomic(f.ctx, f.auth, project, root, snap.Revision, "stale_upgrade",
+		[]AtomicMutation{{Path: root + "/existing", Operation: "truncate", Content: "stale"}})
+	require.True(t, IsCode(err, ErrCodeVersionConflict), "%v", err)
+	require.Equal(t, "new ordinary writer value", f.read(project, root+"/existing"))
+	require.NoError(t, RunMigrations(f.ctx, f.svc.db, nil), "warm migration must remain repeatable")
+}
