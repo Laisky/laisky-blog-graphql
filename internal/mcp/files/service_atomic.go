@@ -16,9 +16,12 @@ import (
 // Bounds keep both request execution and metadata replies finite. Snapshots
 // never send file contents (large files can still be read in pinned ranges).
 const (
-	maxAtomicFiles      = 4096
-	maxAtomicMutations  = 4096
-	maxAtomicWriteBytes = 16 << 20
+	maxAtomicFiles              = 4096
+	maxAtomicMutations          = 4096
+	maxAtomicWriteBytes         = 16 << 20
+	maxAtomicOptionalMutations  = 64
+	maxAtomicOptionalWriteBytes = 1 << 20
+	maxAtomicRequestBytes       = 32 << 20
 )
 
 // AtomicFile is an active file in a physical namespace snapshot.
@@ -43,6 +46,7 @@ type AtomicMutation struct {
 	Operation string `json:"operation"`
 	Content   string `json:"content"`
 	Offset    int64  `json:"offset"`
+	Optional  bool   `json:"optional,omitempty"`
 }
 
 // SupportsAtomic reports whether the FileIO backend provides atomic batches.
@@ -224,7 +228,8 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 	if _, err := hex.DecodeString(revision); len(revision) != sha256.Size*2 || err != nil {
 		return NewError(ErrCodeInvalidArgument, "invalid atomic namespace revision", false)
 	}
-	if err := s.validateAtomicMutations(root, mutations); err != nil {
+	required, optional, err := s.prepareAtomicMutations(root, mutations)
+	if err != nil {
 		return err
 	}
 	digest, err := atomicDigest(struct {
@@ -235,7 +240,7 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		return err
 	}
 
-	if len(mutations) == 0 && guard == nil {
+	if len(required) == 0 && len(optional) == 0 && guard == nil {
 		// A snapshot-only operation does not reserve an ID or create audit
 		// state. Reject reuse of an ID previously used by a mutating commit.
 		return s.withReadSnapshot(ctx, true, func(q sqlQueryer) error {
@@ -258,7 +263,10 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 			if err := checkAtomicScopeRevision(ctx, tx, auth, project, root, revision); err != nil {
 				return err
 			}
-			return s.applyAtomicMutations(ctx, tx, auth, project, mutations)
+			if err := s.applyAtomicMutations(ctx, tx, auth, project, required); err != nil {
+				return err
+			}
+			return s.tryAtomicOptional(ctx, tx, auth, project, optional)
 		}
 		if guard == nil {
 			err = apply()
@@ -303,11 +311,48 @@ func atomicWriteMode(operation string) WriteMode {
 	}
 }
 
-func (s *Service) validateAtomicMutations(root string, mutations []AtomicMutation) error {
-	if len(mutations) > maxAtomicMutations {
-		return NewError(ErrCodePayloadTooLarge, "too many atomic mutations", false)
+// prepareAtomicMutations enforces a hard envelope before allocating the
+// request digest. Optional telemetry is additionally constrained and may be
+// omitted, but it must never change the required file's successful result.
+func (s *Service) prepareAtomicMutations(root string, mutations []AtomicMutation) (required, optional []AtomicMutation, err error) {
+	if len(mutations) > maxAtomicMutations+maxAtomicOptionalMutations {
+		return nil, nil, NewError(ErrCodePayloadTooLarge, "too many atomic mutations", false)
 	}
-	byteBudget := maxAtomicWriteBytes
+	budget := maxAtomicRequestBytes
+	requiredPaths := make(map[string]struct{})
+	for _, op := range mutations {
+		// Hard wire protection only. Other limits treat an optional error
+		// as dropping optional work, not as rejecting the required commit.
+		if len(op.Content) > budget || len(op.Path) > budget-len(op.Content) ||
+			len(op.Operation) > budget-len(op.Content)-len(op.Path) {
+			return nil, nil, NewError(ErrCodePayloadTooLarge, "atomic request exceeds the byte bound", false)
+		}
+		budget -= len(op.Content) + len(op.Path) + len(op.Operation)
+		if op.Optional {
+			optional = append(optional, op)
+		} else {
+			required = append(required, op)
+			requiredPaths[op.Path] = struct{}{}
+		}
+	}
+	if len(required) > maxAtomicMutations {
+		return nil, nil, NewError(ErrCodePayloadTooLarge, "too many required atomic mutations", false)
+	}
+	if err := s.validateAtomicMutations(root, required, maxAtomicWriteBytes); err != nil {
+		return nil, nil, err
+	}
+	if len(optional) > maxAtomicOptionalMutations || s.validateAtomicMutations(root, optional, maxAtomicOptionalWriteBytes) != nil {
+		return required, nil, nil
+	}
+	for _, op := range optional {
+		if _, overwritesRequired := requiredPaths[op.Path]; overwritesRequired {
+			return required, nil, nil
+		}
+	}
+	return required, optional, nil
+}
+
+func (s *Service) validateAtomicMutations(root string, mutations []AtomicMutation, byteBudget int) error {
 	for _, op := range mutations {
 		if err := ValidatePath(op.Path); err != nil {
 			return err
@@ -337,6 +382,26 @@ func (s *Service) validateAtomicMutations(root string, mutations []AtomicMutatio
 		}
 	}
 	return nil
+}
+
+// tryAtomicOptional stores best-effort telemetry after admitting the required
+// net size, while retaining the same lock, revision and database transaction.
+// A failed optional SQL write or quota check rolls back only its own changes.
+func (s *Service) tryAtomicOptional(ctx context.Context, tx *sql.Tx, auth AuthContext, project string, optional []AtomicMutation) error {
+	if len(optional) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT fileio_optional"); err != nil {
+		return errors.Wrap(err, "open FileIO telemetry savepoint")
+	}
+	if err := s.applyAtomicMutations(ctx, tx, auth, project, optional); err != nil {
+		if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT fileio_optional"); rollbackErr != nil {
+			return errors.Wrap(rollbackErr, "roll back FileIO telemetry")
+		}
+		s.LoggerFromContext(ctx).Debug("optional FileIO changes were not stored")
+	}
+	_, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT fileio_optional")
+	return errors.Wrap(err, "release FileIO telemetry savepoint")
 }
 
 func (s *Service) applyAtomicMutations(ctx context.Context, tx *sql.Tx, auth AuthContext, project string, mutations []AtomicMutation) error {

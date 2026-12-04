@@ -259,3 +259,60 @@ func TestAtomicPostgresSnapshotOnlyDoesNotWriteOrWaitForWriter(t *testing.T) {
 	err = f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, "readonly", nil)
 	require.True(t, IsCode(err, ErrCodeVersionConflict), "%v", err)
 }
+
+func TestAtomicPostgresOptionalChangesCannotFailOrResurrectRequiredState(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	f.svc.settings.MaxProjectBytes = 10
+	project, root := "demo", "/memory/optional"
+	for _, tt := range []struct {
+		id      string
+		option  AtomicMutation
+		persist bool
+	}{
+		{id: "oversize", option: AtomicMutation{Path: root + "/metrics", Operation: "truncate", Content: "12345678901", Optional: true}},
+		{id: "outside", option: AtomicMutation{Path: "/another/metrics", Operation: "truncate", Content: "x", Optional: true}},
+		{id: "overlap", option: AtomicMutation{Path: root + "/data", Operation: "truncate", Content: "overlap", Optional: true}},
+		{id: "accepted", option: AtomicMutation{Path: root + "/metrics", Operation: "truncate", Content: "x", Optional: true}, persist: true},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			snapshot := snapshotAtomic(t, f, project, root)
+			batch := []AtomicMutation{{Path: root + "/data", Operation: "truncate", Content: "required"}, tt.option}
+			require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, tt.id, batch))
+			require.Equal(t, "required", f.read(project, root+"/data"))
+			metrics, err := f.svc.Read(WithPhysicalProjects(f.ctx), f.auth, project, root+"/metrics", 0, -1)
+			if tt.persist {
+				require.NoError(t, err)
+				require.Equal(t, "x", metrics.Content)
+			} else {
+				require.True(t, IsCode(err, ErrCodeNotFound), "%v", err)
+			}
+			_, err = f.svc.Delete(WithPhysicalProjects(f.ctx), f.auth, project, root, true)
+			require.NoError(t, err)
+			require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, tt.id, batch))
+			require.Empty(t, snapshotAtomic(t, f, project, root).Files, "retry must not recreate any required or optional files after deletion")
+		})
+	}
+}
+
+func TestAtomicPostgresOptionalSQLFailureRollsBackOnlyTelemetry(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	root := "/memory/s"
+	revision := snapshotAtomic(t, f, "p", root).Revision
+	_, err := f.svc.db.ExecContext(f.ctx, `
+		CREATE FUNCTION fail_only_optional() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.path = '/memory/s/failed-metrics' THEN RAISE EXCEPTION 'optional failure'; END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_only_optional BEFORE INSERT ON mcp_files FOR EACH ROW EXECUTE FUNCTION fail_only_optional()`)
+	require.NoError(t, err)
+	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, "p", root, revision, "failed_optional", []AtomicMutation{
+		{Path: root + "/data", Operation: "truncate", Content: "required"},
+		{Path: root + "/metrics", Operation: "truncate", Content: "reverted", Optional: true},
+		{Path: root + "/failed-metrics", Operation: "truncate", Content: "errors", Optional: true},
+	}))
+	snapshot := snapshotAtomic(t, f, "p", root)
+	require.Len(t, snapshot.Files, 1)
+	require.Equal(t, root+"/data", snapshot.Files[0].Path)
+	require.Equal(t, "required", f.read("p", root+"/data"))
+}
