@@ -22,9 +22,11 @@ type nativeAtomicStorage struct {
 
 var _ filesdk.AtomicStorage = (*nativeAtomicStorage)(nil)
 
+var errNativeAtomicUnavailable = errors.New("native atomic memory is unavailable for this FileIO backend")
+
 func (service *Service) nativeStorage(ctx context.Context, auth files.AuthContext, project string) (*nativeAtomicStorage, error) {
 	if !service.isPostgres {
-		return nil, nil
+		return nil, errNativeAtomicUnavailable
 	}
 	resolved := service.fileService
 	if selector, ok := resolved.(interface {
@@ -38,11 +40,11 @@ func (service *Service) nativeStorage(ctx context.Context, auth files.AuthContex
 	}
 	source, ok := resolved.(interface{ AtomicFileService() *files.Service })
 	if !ok {
-		return nil, nil
+		return nil, errNativeAtomicUnavailable
 	}
 	fileIO := source.AtomicFileService()
 	if fileIO == nil || !fileIO.SupportsAtomicOnDatabase(service.db) {
-		return nil, nil
+		return nil, errNativeAtomicUnavailable
 	}
 	adapter, err := newStorageAdapter(resolved, auth)
 	if err != nil {

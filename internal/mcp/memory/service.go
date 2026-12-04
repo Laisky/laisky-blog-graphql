@@ -109,7 +109,7 @@ func (service *Service) AfterTurn(ctx context.Context, auth files.AuthContext, r
 	}
 
 	native, err := service.nativeStorage(ctx, auth, request.Project)
-	if err != nil {
+	if err != nil && !errors.Is(err, errNativeAtomicUnavailable) {
 		return err
 	}
 	if native != nil {
@@ -197,7 +197,7 @@ func (service *Service) RunMaintenance(ctx context.Context, auth files.AuthConte
 	}
 
 	native, err := service.nativeStorage(ctx, auth, request.Project)
-	if err != nil {
+	if err != nil && !errors.Is(err, errNativeAtomicUnavailable) {
 		return err
 	}
 	if native != nil {

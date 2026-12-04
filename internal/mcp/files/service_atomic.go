@@ -135,7 +135,8 @@ func (s *Service) validateAtomicScope(auth AuthContext, project, root string) er
 // the original snapshot showed absent.
 func atomicScopeRevision(ctx context.Context, q sqlQueryer, tenant, project, root string) (string, error) {
 	paths := append(parentPaths(root), root)
-	params := []any{root, tenant, project}
+	params := make([]any, 0, 3+len(paths))
+	params = append(params, root, tenant, project)
 	for _, p := range paths {
 		params = append(params, p)
 	}
@@ -220,9 +221,7 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 	if err := s.validateAtomicScope(auth, project, root); err != nil {
 		return err
 	}
-	if len(requestID) == 0 || len(requestID) > 128 || strings.IndexFunc(requestID, func(r rune) bool {
-		return r != '-' && r != '_' && (r > 127 || !isASCIILetterOrDigit(byte(r)))
-	}) >= 0 {
+	if !validAtomicRequestID(requestID) {
 		return NewError(ErrCodeInvalidArgument, "invalid atomic request ID", false)
 	}
 	if _, err := hex.DecodeString(revision); len(revision) != sha256.Size*2 || err != nil {
@@ -280,6 +279,19 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 			auth.APIKeyHash, project, requestID, digest)
 		return errors.Wrap(err, "record atomic commit outcome")
 	})
+}
+
+func validAtomicRequestID(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for i := range len(value) {
+		b := value[i]
+		if b != '-' && b != '_' && !isASCIILetterOrDigit(b) {
+			return false
+		}
+	}
+	return true
 }
 
 func lookupAtomicOutcome(ctx context.Context, q sqlQueryer, auth AuthContext, project, requestID, digest string) (bool, error) {
@@ -341,8 +353,12 @@ func (s *Service) prepareAtomicMutations(root string, mutations []AtomicMutation
 	if err := s.validateAtomicMutations(root, required, maxAtomicWriteBytes); err != nil {
 		return nil, nil, err
 	}
-	if len(optional) > maxAtomicOptionalMutations || s.validateAtomicMutations(root, optional, maxAtomicOptionalWriteBytes) != nil {
+	if len(optional) > maxAtomicOptionalMutations {
 		return required, nil, nil
+	}
+	// An invalid optional mutation discards optional work, not the batch.
+	if s.validateAtomicMutations(root, optional, maxAtomicOptionalWriteBytes) != nil {
+		optional = nil
 	}
 	for _, op := range optional {
 		if _, overwritesRequired := requiredPaths[op.Path]; overwritesRequired {

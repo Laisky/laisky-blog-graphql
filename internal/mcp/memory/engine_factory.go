@@ -14,7 +14,7 @@ import (
 // newEngineForAuth builds a memory engine bound to one authenticated storage adapter.
 func (service *Service) newEngineForAuth(ctx context.Context, auth files.AuthContext, project string) (*sdkmemory.StandardEngine, error) {
 	native, err := service.nativeStorage(ctx, auth, project)
-	if err != nil {
+	if err != nil && !errors.Is(err, errNativeAtomicUnavailable) {
 		return nil, err
 	}
 	if native != nil {
