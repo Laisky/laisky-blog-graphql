@@ -66,16 +66,21 @@ func TestAtomicFileIOSDKPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, len(snapshot.Files), 1)
 	matches := 0
+	var metricsFound bool
 	for _, file := range snapshot.Files {
 		body, version, err := store.ReadVersion(ctx, project, file.Path, 0, -1)
 		require.NoError(t, err)
 		require.Equal(t, file.Version, version)
+		if strings.HasSuffix(file.Path, "/metrics.json") {
+			metricsFound = true
+		}
 		if strings.Contains(body, "atomic-memory-canary") {
 			require.Equal(t, 1, strings.Count(body, "atomic-memory-canary"), file.Path)
 			matches++
 		}
 	}
 	require.Positive(t, matches)
+	require.True(t, metricsFound, "the atomic turn must keep optional metrics when quota permits")
 	journal, err := store.Stat(ctx, project, "/.memory-txn")
 	require.NoError(t, err)
 	require.False(t, journal.Exists, "native commits must not publish a legacy client journal")

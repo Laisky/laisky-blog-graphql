@@ -57,6 +57,7 @@ func (t FileAtomicTool) Definition() mcp.Tool {
 				"operation": map[string]any{"type": "string", "enum": []string{"append", "overwrite", "truncate", "delete"}},
 				"content":   map[string]any{"type": "string"},
 				"offset":    map[string]any{"type": "integer", "minimum": 0},
+				"optional":  map[string]any{"type": "boolean", "description": "May be omitted by the server without failing required writes."},
 			},
 		})), mcp.WithDestructiveHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true))
 }
