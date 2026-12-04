@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	atomicStringSchema = "string"
 	// FileSnapshotAtomicToolName returns physical namespace metadata and a revision.
 	FileSnapshotAtomicToolName = "file_snapshot_atomic"
 	// FileCommitAtomicToolName applies a conditional atomic physical batch.
@@ -50,14 +51,14 @@ func (t FileAtomicTool) Definition() mcp.Tool {
 		project, root,
 		mcp.WithString("revision", mcp.Required(), mcp.Description("Opaque revision returned by file_snapshot_atomic.")),
 		mcp.WithString("request_id", mcp.Required(), mcp.Description("Unique transaction id for durable replay.")),
-		mcp.WithArray("operations", mcp.Required(), mcp.MaxItems(4096), mcp.Items(map[string]any{
-			"type": "object", "required": []string{"path", "operation"}, "additionalProperties": false,
-			"properties": map[string]any{
-				"path":      map[string]any{"type": "string"},
-				"operation": map[string]any{"type": "string", "enum": []string{"append", "overwrite", "truncate", "delete"}},
-				"content":   map[string]any{"type": "string"},
-				"offset":    map[string]any{"type": "integer", "minimum": 0},
-				"optional":  map[string]any{"type": "boolean", "description": "May be omitted by the server without failing required writes."},
+		mcp.WithArray("operations", mcp.Required(), mcp.MaxItems(4160), mcp.Items(map[string]any{
+			schemaTypeKey: schemaTypeObject, schemaRequiredKey: []string{"path", "operation"}, "additionalProperties": false,
+			schemaPropertiesKey: map[string]any{
+				"path":      map[string]any{schemaTypeKey: atomicStringSchema},
+				"operation": map[string]any{schemaTypeKey: atomicStringSchema, "enum": []string{"append", "overwrite", "truncate", "delete"}},
+				contentKey:  map[string]any{schemaTypeKey: atomicStringSchema},
+				"offset":    map[string]any{schemaTypeKey: "integer", "minimum": 0},
+				"optional":  map[string]any{schemaTypeKey: "boolean", "description": "May be omitted by the server without failing required writes."},
 			},
 		})), mcp.WithDestructiveHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true))
 }
@@ -78,7 +79,7 @@ func (t FileAtomicTool) Handle(ctx context.Context, req mcp.CallToolRequest) (*m
 	}
 	var args fileAtomicArguments
 	if err := req.BindArguments(&args); err != nil || args.Project == "" || args.Root == "" {
-		return fileToolErrorResult(files.ErrCodeInvalidArgument, "project and root are required", false), nil
+		return fileToolErrorResult(files.ErrCodeInvalidArgument, "project and root are required", false), nil //nolint:nilerr // failure encoded in the result
 	}
 	var out any
 	if t.write {
