@@ -10,7 +10,7 @@ import (
 
 func TestAtomicPostgresAdmitsNetQuotaAndReplays(t *testing.T) {
 	f := newPostgresOverlayFixture(t)
-	f.svc.settings.MaxProjectBytes = 14
+	f.svc.settings.MaxTenantBytes = 14
 	root := "/memory/session"
 	f.put("p", root+"/retired", "12345678")
 	f.put("p", root+"/current", "ABC")
@@ -34,7 +34,7 @@ func TestAtomicPostgresAdmitsNetQuotaAndReplays(t *testing.T) {
 	after := snapshotAtomic(t, f, "p", root)
 	require.NotEqual(t, existing.Revision, after.Revision)
 	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, "p", root, existing.Revision, "first_request", batch))
-	require.Equal(t, after, snapshotAtomic(t, f, "p", root), "an ignored/lost acknowledgement cannot duplicate a write")
+	require.Equal(t, after.Files, snapshotAtomic(t, f, "p", root).Files, "an ignored/lost acknowledgement cannot duplicate a write")
 	require.Equal(t, "ABCdefg", f.read("p", root+"/current"))
 	err = f.svc.CommitAtomic(f.ctx, f.auth, "p", root, after.Revision, "first_request", []AtomicMutation{})
 	require.True(t, IsCode(err, ErrCodeInvalidArgument), "%v", err)
@@ -42,7 +42,7 @@ func TestAtomicPostgresAdmitsNetQuotaAndReplays(t *testing.T) {
 
 func TestAtomicPostgresQuotaAndFaultRollBackEveryWrite(t *testing.T) {
 	f := newPostgresOverlayFixture(t)
-	f.svc.settings.MaxProjectBytes = 9
+	f.svc.settings.MaxTenantBytes = 9
 	root := "/memory/session"
 	f.put("p", root+"/first", "abc")
 	before := snapshotAtomic(t, f, "p", root)
@@ -52,7 +52,8 @@ func TestAtomicPostgresQuotaAndFaultRollBackEveryWrite(t *testing.T) {
 	}
 	err := f.svc.CommitAtomic(f.ctx, f.auth, "p", root, before.Revision, "over_quota", mutations)
 	require.True(t, IsCode(err, ErrCodeQuotaExceeded), "%v", err)
-	require.Equal(t, before, snapshotAtomic(t, f, "p", root))
+	require.Equal(t, before.Files, snapshotAtomic(t, f, "p", root).Files)
+	require.NoError(t, f.svc.ValidateAtomicRevision(f.ctx, f.auth, "p", root, before.Revision))
 	require.Equal(t, "abc", f.read("p", root+"/first"))
 
 	// A real PostgreSQL failure occurs after the first path was already updated
@@ -67,7 +68,8 @@ func TestAtomicPostgresQuotaAndFaultRollBackEveryWrite(t *testing.T) {
 	require.NoError(t, err)
 	err = f.svc.CommitAtomic(f.ctx, f.auth, "p", root, before.Revision, "faulted", mutations)
 	require.True(t, IsCode(err, ErrCodeSearchBackend), "%v", err)
-	require.Equal(t, before, snapshotAtomic(t, f, "p", root))
+	require.Equal(t, before.Files, snapshotAtomic(t, f, "p", root).Files)
+	require.NoError(t, f.svc.ValidateAtomicRevision(f.ctx, f.auth, "p", root, before.Revision))
 	var receipts, versions int
 	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT COUNT(*) FROM mcp_file_atomic_receipts").Scan(&receipts))
 	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT COUNT(*) FROM mcp_file_versions").Scan(&versions))
@@ -100,7 +102,7 @@ func TestAtomicPostgresOrdinaryMutationInvalidatesStaleBatch(t *testing.T) {
 	f.put("q", "/memory/s/state", "other project")
 	_, err := f.svc.Write(f.ctx, f.foreign, "p", "/memory/s/state", "other tenant", "utf-8", 0, WriteModeTruncate)
 	require.NoError(t, err)
-	require.Equal(t, before.Revision, snapshotAtomic(t, f, "p", "/memory/s").Revision)
+	require.NoError(t, f.svc.ValidateAtomicRevision(f.ctx, f.auth, "p", "/memory/s", before.Revision))
 
 	// An ordinary write or a namespace rename must win over a stale snapshot.
 	f.put("p", "/memory/s/state", "newer")
@@ -129,7 +131,7 @@ func TestAtomicPostgresOrdinaryMutationInvalidatesStaleBatch(t *testing.T) {
 
 func TestAtomicPostgresConcurrentQuotaAndVisibility(t *testing.T) {
 	f := newPostgresOverlayFixture(t)
-	f.svc.settings.MaxProjectBytes = 6
+	f.svc.settings.MaxTenantBytes = 6
 	a := snapshotAtomic(t, f, "p", "/memory/a")
 	b := snapshotAtomic(t, f, "p", "/memory/b")
 	ready, release := make(chan struct{}), make(chan struct{})
@@ -155,7 +157,7 @@ func TestAtomicPostgresConcurrentQuotaAndVisibility(t *testing.T) {
 	case err := <-first:
 		t.Fatalf("first batch returned before the visibility barrier: %v", err)
 	}
-	require.Equal(t, a, snapshotAtomic(t, f, "p", "/memory/a"), "readers do not see uncommitted files")
+	require.Equal(t, a.Files, snapshotAtomic(t, f, "p", "/memory/a").Files, "readers do not see uncommitted files")
 	go func() {
 		second <- f.svc.CommitAtomic(f.ctx, f.auth, "p", "/memory/b", b.Revision, "second",
 			[]AtomicMutation{{Path: "/memory/b/z", Operation: "truncate", Content: "z"}})
@@ -166,7 +168,7 @@ func TestAtomicPostgresConcurrentQuotaAndVisibility(t *testing.T) {
 	err := <-second
 	require.True(t, IsCode(err, ErrCodeQuotaExceeded), "%v", err)
 	require.Len(t, snapshotAtomic(t, f, "p", "/memory/a").Files, 2)
-	require.Equal(t, b, snapshotAtomic(t, f, "p", "/memory/b"))
+	require.Equal(t, b.Files, snapshotAtomic(t, f, "p", "/memory/b").Files)
 }
 
 func TestAtomicPostgresScopeAndVersion(t *testing.T) {
@@ -207,12 +209,7 @@ func TestAtomicPostgresAdditiveUpgradePreservesLegacyRowsAndLedger(t *testing.T)
 	// This fixture uses a private, disposable schema. Remove only the new
 	// feature objects to reproduce a successful version-3 deployment before
 	// the rolling upgrade; the old FileIO tables and revision trigger remain.
-	_, err := f.svc.db.ExecContext(f.ctx, `
-		DROP TRIGGER mcp_file_track_atomic_clock ON mcp_files;
-		DROP FUNCTION mcp_file_track_atomic_clock();
-		DROP FUNCTION mcp_file_touch_atomic_clock(TEXT,TEXT,TEXT);
-		DROP TABLE mcp_file_atomic_clocks, mcp_file_atomic_receipts;`)
-	require.NoError(t, err)
+	dropTestAtomicFeatureSchema(t, f)
 	root, project := "/memory/legacy", "demo"
 	f.put(project, root+"/existing", "old bytes")
 	readBefore, err := f.svc.Read(f.ctx, f.auth, project, root+"/existing", 0, -1)
@@ -262,7 +259,7 @@ func TestAtomicPostgresSnapshotOnlyDoesNotWriteOrWaitForWriter(t *testing.T) {
 
 func TestAtomicPostgresOptionalChangesCannotFailOrResurrectRequiredState(t *testing.T) {
 	f := newPostgresOverlayFixture(t)
-	f.svc.settings.MaxProjectBytes = 10
+	f.svc.settings.MaxTenantBytes = 10
 	project, root := "demo", "/memory/optional"
 	for _, tt := range []struct {
 		id      string

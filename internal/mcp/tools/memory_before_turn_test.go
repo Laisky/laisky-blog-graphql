@@ -169,7 +169,7 @@ func newTestToolMemoryService(t *testing.T) *mcpmemory.Service {
 
 	fileSettings := files.LoadSettingsFromConfig()
 	fileSettings.Search.Enabled = false
-	fileSettings.MaxProjectBytes = 2_000_000
+	fileSettings.MaxTenantBytes = 2_000_000
 	fileSettings.MaxFileBytes = 1_000_000
 	fileSettings.MaxPayloadBytes = 1_000_000
 

@@ -28,7 +28,7 @@ func TestPostgresAfterTurnReplayPreservesCommittedBytes(t *testing.T) {
 
 	settings := files.LoadSettingsFromConfig()
 	settings.Search.Enabled = false
-	settings.MaxProjectBytes = 2_000_000
+	settings.MaxTenantBytes = 2_000_000
 	settings.MaxFileBytes = 1_000_000
 	settings.MaxPayloadBytes = 1_000_000
 	settings.Index.FileSummary.Enabled = false

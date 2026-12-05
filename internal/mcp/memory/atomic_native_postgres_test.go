@@ -21,7 +21,7 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 	db := openMemoryReplayPostgres(t, ctx)
 	fileSettings := files.LoadSettingsFromConfig()
 	fileSettings.Search.Enabled = false
-	fileSettings.MaxProjectBytes = 2_000_000
+	fileSettings.MaxTenantBytes = 2_000_000
 	fileSettings.MaxFileBytes = 1_000_000
 	fileSettings.MaxPayloadBytes = 1_000_000
 	fs, err := files.NewService(db, fileSettings, nil, nil, nil, log.Logger.Named("atomic_memory_test"), nil, nil)
@@ -46,6 +46,8 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 	beforeMetrics, err := fs.Read(ctx, auth, req.Project, metricsPath, 0, -1)
 	require.NoError(t, err, "optional metrics still persist when there is room")
 	require.NotEmpty(t, beforeMetrics.Content)
+	beforeNamespace, err := fs.SnapshotAtomic(ctx, auth, req.Project, "/memory/atomic")
+	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION reject_turn_completion() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN
 		IF NEW.turn_id = 'rollback' THEN RAISE EXCEPTION 'test guard failure'; END IF;
@@ -60,6 +62,10 @@ func TestAfterTurnGuardFailureRollsBackFileIO(t *testing.T) {
 	req.InputItems = newTextItems("new input")
 	req.OutputItems = newAssistantTextItems("new answer")
 	require.Error(t, svc.AfterTurn(ctx, auth, req))
+	afterNamespace, err := fs.SnapshotAtomic(ctx, auth, req.Project, "/memory/atomic")
+	require.NoError(t, err)
+	require.Equal(t, beforeNamespace.Files, afterNamespace.Files, "all files and versions in the failed turn must roll back")
+	require.NoError(t, fs.ValidateAtomicRevision(ctx, auth, req.Project, "/memory/atomic", beforeNamespace.Revision))
 	var guardCount int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM turn_guards WHERE turn_id = $1", req.TurnID).Scan(&guardCount))
 	require.Zero(t, guardCount, "the guard transaction rolled back")

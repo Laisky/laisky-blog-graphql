@@ -419,12 +419,12 @@ Validation failures return `INVALID_PATH`.
 
 - text-only
 - `content_encoding` must be `utf-8` (default `utf-8`)
-- request payload size, file size, and project quota limits enforced
+- request payload size, file size, and tenant-wide byte/file-count limits enforced
 
 Error mapping:
 
 - payload/file overflow: `PAYLOAD_TOO_LARGE`
-- project quota overflow: `QUOTA_EXCEEDED`
+- tenant quota overflow: `QUOTA_EXCEEDED`
 
 ## 9. Tool Contracts and Behavior
 
@@ -580,7 +580,7 @@ Cross-project move (`target_project` set and different from `project`):
   `destination_must_not_exist`) apply to `target_project`'s own physical files only. A `@DEFAULT` file at the
   destination is not a collision of an ordinary target project and is never overwritten or deleted by the move.
 - `from_path == to_path` is a real move, not a no-op, and the own-subtree rule does not apply.
-- moved bytes must fit `target_project`'s quota after overwritten destinations are released (`QUOTA_EXCEEDED`).
+- a move within one tenant is quota-neutral; overwriting a destination only reduces active usage.
 - rows keep their id and incarnation, `mcp_file_versions` history moves with them, and the revision trigger advances
   each moved file's revision.
 - the transaction holds one tenant-wide advisory lock. It resolves the source and validates both paths under that same lock.
@@ -893,7 +893,8 @@ Core FileIO:
 - `settings.mcp.files.allow_root_wipe` (default `false`)
 - `settings.mcp.files.max_payload_bytes`
 - `settings.mcp.files.max_file_bytes`
-- `settings.mcp.files.max_project_bytes`
+- `settings.mcp.files.max_tenant_bytes`
+- `settings.mcp.files.max_tenant_files`
 - `settings.mcp.files.list_limit_default` (default `256`)
 - `settings.mcp.files.list_limit_max`
 - `settings.mcp.files.delete_retention_days`

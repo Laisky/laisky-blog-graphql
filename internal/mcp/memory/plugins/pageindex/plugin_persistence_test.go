@@ -148,7 +148,7 @@ func newPersistenceTestServiceWithLimit(t testing.TB, maxFileBytes int64) (*sql.
 	service, err := files.NewService(db, files.Settings{
 		MaxPayloadBytes:  2_000_000,
 		MaxFileBytes:     maxFileBytes,
-		MaxProjectBytes:  100_000_000,
+		MaxTenantBytes:   100_000_000,
 		ListLimitDefault: 20,
 		ListLimitMax:     100,
 		DeleteRetention:  time.Hour,

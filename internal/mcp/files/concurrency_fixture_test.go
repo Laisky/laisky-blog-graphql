@@ -50,7 +50,7 @@ func newRaceFixture(t *testing.T, backend string, configure func(*files.Settings
 	f.settings.Security.EncryptionKEKs = map[uint16]string{1: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}
 	f.settings.MaxPayloadBytes = 1 << 20
 	f.settings.MaxFileBytes = 2 << 20
-	f.settings.MaxProjectBytes = 16 << 20
+	f.settings.MaxTenantBytes = 16 << 20
 	if configure != nil {
 		configure(&f.settings)
 	}

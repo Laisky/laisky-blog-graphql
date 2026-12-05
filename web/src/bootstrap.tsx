@@ -9,7 +9,7 @@ import { configurePublicApiBasePath } from '@/lib/api-base';
 import { createRootErrorHandlers } from '@/lib/browser-sentry';
 import { consolePages, ssoPageModules } from '@/lib/route-modules';
 import { configureSsoRedirectPolicy } from '@/lib/sso-redirect';
-import { defaultToolsConfig, loadRuntimeConfig, type SsoJwtConfig, type ToolsConfig } from '@/lib/runtime-config';
+import { defaultToolsConfig, type RuntimeConfig, type SsoJwtConfig, type ToolsConfig } from '@/lib/runtime-config';
 import { applySiteBranding } from '@/lib/site-branding';
 import { ToolsConfigProvider } from '@/lib/tools-config-context';
 import { HomePage } from '@/pages/home';
@@ -20,11 +20,11 @@ import './index.css';
 type RouterKind = 'mcp' | 'sso';
 
 /**
- * bootstrap loads runtime configuration, builds the router, and renders the application.
+ * bootstrap awaits the in-flight runtime configuration, builds the router, and renders the application.
  * It returns a promise that resolves when initialization completes or rejects on failure.
  */
-export async function bootstrap() {
-  const runtimeConfig = await loadRuntimeConfig();
+export async function bootstrap(runtimeConfigRequest: Promise<RuntimeConfig | null>) {
+  const runtimeConfig = await runtimeConfigRequest;
   configurePublicApiBasePath(runtimeConfig?.publicApiBasePath);
   // A missing runtime configuration fails closed for the legacy bearer handoff.
   configureSsoRedirectPolicy(runtimeConfig);

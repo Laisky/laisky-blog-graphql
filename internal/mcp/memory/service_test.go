@@ -205,7 +205,7 @@ func newTestMemoryService(t *testing.T) (*Service, *sql.DB) {
 
 	fileSettings := files.LoadSettingsFromConfig()
 	fileSettings.Search.Enabled = false
-	fileSettings.MaxProjectBytes = 2_000_000
+	fileSettings.MaxTenantBytes = 2_000_000
 	fileSettings.MaxFileBytes = 1_000_000
 	fileSettings.MaxPayloadBytes = 1_000_000
 	fileService, err := files.NewService(db, fileSettings, nil, nil, nil, log.Logger.Named("memory_service_test_files"), nil, nil)

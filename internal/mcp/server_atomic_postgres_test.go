@@ -52,7 +52,8 @@ func TestAtomicFileIOSDKPostgres(t *testing.T) {
 	require.NotErrorIs(t, err, sdkfiles.ErrOutcomeUnknown)
 	after, err := store.SnapshotAtomic(ctx, project, root)
 	require.NoError(t, err)
-	require.Equal(t, before, after, "quota must reject every file before any commit")
+	require.Equal(t, before.Files, after.Files, "quota must reject every file before any commit")
+	require.NoError(t, store.CommitAtomic(ctx, project, root, before.Revision, rand.Text(), nil), "rejected work must not change the earlier namespace revision")
 
 	engine, err := sdkmemory.NewEngine(store, sdkmemory.Config{})
 	require.NoError(t, err)
@@ -84,7 +85,7 @@ func TestAtomicFileIOSDKPostgres(t *testing.T) {
 	journal, err := store.Stat(ctx, project, "/.memory-txn")
 	require.NoError(t, err)
 	require.False(t, journal.Exists, "native commits must not publish a legacy client journal")
-	require.NotContains(t, audit.last().Parameters, "operations")
+	assertAtomicCommitAuditRedaction(t, audit)
 
 	file := snapshot.Files[0]
 	require.NoError(t, store.DeleteVersion(ctx, project, file.Path, file.Version))
@@ -95,7 +96,22 @@ func TestAtomicFileIOSDKPostgres(t *testing.T) {
 	require.False(t, info.Exists)
 }
 
-func newAtomicMCPFixture(t *testing.T, atomic bool) (*files.Service, func(string) (*sdkfiles.MCPStorage, *lostAtomicResponse), *behaviorRecorder) {
+func assertAtomicCommitAuditRedaction(t *testing.T, audit *behaviorRecorder) {
+	t.Helper()
+	audit.mu.Lock()
+	defer audit.mu.Unlock()
+	var commits int
+	for _, record := range audit.records {
+		if record.ToolName != "file_commit_atomic" {
+			continue
+		}
+		commits++
+		require.NotContains(t, record.Parameters, "operations")
+	}
+	require.Positive(t, commits, "test must inspect actual commit audit records")
+}
+
+func newAtomicMCPFixture(t testing.TB, atomic bool) (*files.Service, func(string) (*sdkfiles.MCPStorage, *lostAtomicResponse), *behaviorRecorder) {
 	t.Helper()
 	ctx := t.Context()
 	dsn := os.Getenv("FILEIO_TEST_POSTGRES_DSN")
@@ -125,7 +141,7 @@ func newAtomicMCPFixture(t *testing.T, atomic bool) (*files.Service, func(string
 	settings.Security.EncryptionKEKs = map[uint16]string{1: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}
 	settings.MaxPayloadBytes = 1 << 20
 	settings.MaxFileBytes = 1 << 20
-	settings.MaxProjectBytes = 64 << 10
+	settings.MaxTenantBytes = 64 << 10
 	service, err := files.NewService(db, settings, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	adapter, err := ragplugin.New(service)

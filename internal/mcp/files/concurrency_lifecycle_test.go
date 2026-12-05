@@ -175,7 +175,7 @@ func TestFileIOPostgresTenantIsolation(t *testing.T) {
 func TestFileIORejectedWrites(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			f := newRaceFixture(t, backend, func(s *files.Settings) { s.MaxProjectBytes = 6 })
+			f := newRaceFixture(t, backend, func(s *files.Settings) { s.MaxTenantBytes = 6 })
 			f.write(t, 0, "/state.txt", "base", files.WriteModeTruncate, 0)
 			for i, tc := range []struct {
 				mode    files.WriteMode

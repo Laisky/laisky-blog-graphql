@@ -281,7 +281,7 @@ func TestFileIOPostgresNamespaceAndQuota(t *testing.T) {
 		require.Equal(t, 1, f.count(t, "mcp_file_index_jobs"))
 	})
 	t.Run("quota_across_different_paths", func(t *testing.T) {
-		f := newRaceFixture(t, "postgres", func(s *files.Settings) { s.MaxProjectBytes = 10 })
+		f := newRaceFixture(t, "postgres", func(s *files.Settings) { s.MaxTenantBytes = 10 })
 		errs := parallelMutationCalls(t, f.ctx, 2, func(i int) error {
 			_, err := f.svc[i].Write(f.ctx, f.auth, "race", fmt.Sprintf("/quota-%d.txt", i), "123456", "utf-8", 0, files.WriteModeTruncate)
 			return err

@@ -48,11 +48,11 @@ func (t FileAtomicTool) Definition() mcp.Tool {
 			project, root, mcp.WithReadOnlyHintAnnotation(true), mcp.WithIdempotentHintAnnotation(true))
 	}
 	return mcp.NewTool(FileCommitAtomicToolName,
-		mcp.WithDescription("Apply all exact-file mutations within a physical namespace, or none. Reuse the same request_id and arguments after a lost acknowledgement."),
+		mcp.WithDescription("Apply required exact-file mutations atomically (up to 256 required, 16 optional, 4 MB content and 4 MB file processing). Reuse the same request_id and arguments after a lost acknowledgement."),
 		project, root,
-		mcp.WithString("revision", mcp.Required(), mcp.Description("Opaque revision returned by file_snapshot_atomic.")),
+		mcp.WithString("revision", mcp.Required(), mcp.Description("Opaque revision returned by file_snapshot_atomic; valid for one hour for new work.")),
 		mcp.WithString("request_id", mcp.Required(), mcp.Description("Unique transaction id for durable replay.")),
-		mcp.WithArray("operations", mcp.Required(), mcp.MaxItems(4160), mcp.Items(map[string]any{
+		mcp.WithArray("operations", mcp.Required(), mcp.MaxItems(files.MaxAtomicOperations), mcp.Items(map[string]any{
 			schemaTypeKey: schemaTypeObject, schemaRequiredKey: []string{"path", "operation"}, "additionalProperties": false,
 			schemaPropertiesKey: map[string]any{
 				"path":      map[string]any{schemaTypeKey: atomicStringSchema},

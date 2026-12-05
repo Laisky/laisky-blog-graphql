@@ -19,24 +19,30 @@ var (
 )
 
 const (
+	defaultMaxTenantBytes   = 100_000_000
+	defaultMaxTenantFiles   = 65_535
+	defaultMaxFileBytes     = 4_000_000
 	legacyFilesConfigPrefix = "settings.mcp.files"
 	ragFilesConfigPrefix    = "settings.mcp.tools.memory.plugins.rag"
 )
 
 // Settings captures runtime configuration for FileIO features.
 type Settings struct {
-	AllowRootWipe    bool
-	MaxPayloadBytes  int64
-	MaxFileBytes     int64
-	MaxProjectBytes  int64
-	ListLimitDefault int
-	ListLimitMax     int
-	DeleteRetention  time.Duration
-	EmbeddingModel   string
-	EmbeddingBaseURL string
-	Search           SearchSettings
-	Index            IndexSettings
-	Security         SecuritySettings
+	AllowRootWipe      bool
+	MaxPayloadBytes    int64
+	MaxFileBytes       int64
+	MaxTenantBytes     int64
+	MaxTenantFiles     int64
+	atomicWorkBytes    int64
+	atomicPayloadBytes int
+	ListLimitDefault   int
+	ListLimitMax       int
+	DeleteRetention    time.Duration
+	EmbeddingModel     string
+	EmbeddingBaseURL   string
+	Search             SearchSettings
+	Index              IndexSettings
+	Security           SecuritySettings
 }
 
 // SearchSettings captures query-time configuration for file_search.
@@ -119,8 +125,9 @@ func LoadSettingsFromConfig() Settings {
 	settings := Settings{
 		AllowRootWipe:    gconfig.S.GetBool(configKeyWithFallback(ragFilesConfigKey("allow_root_wipe"), legacyFilesConfigKey("allow_root_wipe"))),
 		MaxPayloadBytes:  int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_payload_bytes"), legacyFilesConfigKey("max_payload_bytes")), 2_000_000),
-		MaxFileBytes:     int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_file_bytes"), legacyFilesConfigKey("max_file_bytes")), 10_000_000),
-		MaxProjectBytes:  int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_project_bytes"), legacyFilesConfigKey("max_project_bytes")), 100_000_000),
+		MaxFileBytes:     int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_file_bytes"), legacyFilesConfigKey("max_file_bytes")), defaultMaxFileBytes),
+		MaxTenantBytes:   int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_tenant_bytes"), legacyFilesConfigKey("max_tenant_bytes")), defaultMaxTenantBytes),
+		MaxTenantFiles:   int64FromConfig(configKeyWithFallback(ragFilesConfigKey("max_tenant_files"), legacyFilesConfigKey("max_tenant_files")), defaultMaxTenantFiles),
 		ListLimitDefault: intFromConfig(configKeyWithFallback(ragFilesConfigKey("list_limit_default"), legacyFilesConfigKey("list_limit_default")), 256),
 		ListLimitMax:     intFromConfig(configKeyWithFallback(ragFilesConfigKey("list_limit_max"), legacyFilesConfigKey("list_limit_max")), 1024),
 		DeleteRetention:  time.Duration(intFromConfig(configKeyWithFallback(ragFilesConfigKey("delete_retention_days"), legacyFilesConfigKey("delete_retention_days")), 30)) * 24 * time.Hour,
@@ -173,12 +180,7 @@ func LoadSettingsFromConfig() Settings {
 	if settings.MaxPayloadBytes <= 0 {
 		settings.MaxPayloadBytes = 2_000_000
 	}
-	if settings.MaxFileBytes <= 0 {
-		settings.MaxFileBytes = 10_000_000
-	}
-	if settings.MaxProjectBytes <= 0 {
-		settings.MaxProjectBytes = 100_000_000
-	}
+	normalizeFileIOLimits(&settings)
 	if settings.ListLimitDefault <= 0 {
 		settings.ListLimitDefault = 256
 	}
@@ -555,4 +557,19 @@ func normalizeWeights(semantic, lexical float64) (float64, float64) {
 		lexical = lexical / total
 	}
 	return semantic, lexical
+}
+
+// normalizeFileIOLimits applies safe tenant and single-file ceilings uniformly
+// for config and programmatically constructed services. Lower limits remain
+// useful for constrained deployments and deterministic acceptance fixtures.
+func normalizeFileIOLimits(settings *Settings) {
+	if settings.MaxFileBytes <= 0 || settings.MaxFileBytes > defaultMaxFileBytes {
+		settings.MaxFileBytes = defaultMaxFileBytes
+	}
+	if settings.MaxTenantBytes <= 0 || settings.MaxTenantBytes > defaultMaxTenantBytes {
+		settings.MaxTenantBytes = defaultMaxTenantBytes
+	}
+	if settings.MaxTenantFiles <= 0 || settings.MaxTenantFiles > defaultMaxTenantFiles {
+		settings.MaxTenantFiles = defaultMaxTenantFiles
+	}
 }

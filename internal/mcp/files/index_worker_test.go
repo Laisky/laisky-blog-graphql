@@ -20,7 +20,7 @@ func TestIndexWorkerRetainsCredentialUntilExpiry(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -43,7 +43,7 @@ func TestIndexWorkerDegradesWhenCredentialMissing(t *testing.T) {
 	settings.Index.RetryMax = 2
 	settings.Index.RetryBackoff = 0
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -102,7 +102,7 @@ func TestIndexWorkerUsesContextualizedInputs(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	capturedInputs := []string{}
 	embedder := testEmbedder{
