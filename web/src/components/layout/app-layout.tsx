@@ -1,6 +1,6 @@
 import { AlertCircle, AlertTriangle, Check, Cpu, Key, Loader2, ShieldAlert, ShieldCheck, User } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useHref, useLocation } from 'react-router-dom';
 
 import { ThemeToggle } from '@/components/theme/theme-toggle';
 import {
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { LaiskyLink } from '@/components/ui/laisky-link';
 import { useApiKey } from '@/lib/api-key-context';
-import { preloadConsoleRoute } from '@/lib/route-modules';
+import { installConsoleWarming } from '@/lib/console-warming';
 import { useToolsConfig } from '@/lib/tools-config-context';
 import { cn } from '@/lib/utils';
 
@@ -44,6 +44,8 @@ const consoleItems: ConsoleMenuItem[] = [
 /** AppLayout is the shell every console page renders inside: header, navigation and the routed outlet. */
 export function AppLayout() {
   const location = useLocation();
+  const basename = useHref('/').replace(/\/$/, '') || '/';
+  useEffect(() => installConsoleWarming(window, basename), [basename]);
   const toolsConfig = useToolsConfig();
   const { apiKey, isToolConsoleLocked, status, sessionId } = useApiKey();
 
@@ -128,8 +130,7 @@ export function AppLayout() {
               <ThemeToggle />
               <NavLink
                 to="/settings"
-                onPointerEnter={() => preloadConsoleRoute('/settings')}
-                onFocus={() => preloadConsoleRoute('/settings')}
+                data-console-warm="/settings"
                 aria-label={`Settings: ${statusLabel(status)}`}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-full transition-colors md:h-9 md:w-9',
@@ -254,8 +255,7 @@ function NavItem({ to, label }: { to: string; label: string }) {
   return (
     <NavLink
       to={to}
-      onPointerEnter={() => preloadConsoleRoute(to)}
-      onFocus={() => preloadConsoleRoute(to)}
+      data-console-warm={to === '/' ? undefined : to}
       className={({ isActive }) =>
         cn(
           'whitespace-nowrap rounded-md px-2 py-1 text-xs transition-colors hover:bg-muted hover:text-foreground md:px-3 md:py-1.5 md:text-sm',
@@ -355,8 +355,7 @@ function ConsoleMenu({ items, isActive }: ConsoleMenuProps) {
                 aria-label={item.newTab ? `${item.label} (opens in a new tab)` : undefined}
                 target={item.newTab ? '_blank' : undefined}
                 rel={item.newTab ? 'noopener noreferrer' : undefined}
-                onPointerEnter={() => preloadConsoleRoute(item.to)}
-                onFocus={() => preloadConsoleRoute(item.to)}
+                data-console-warm={item.newTab ? undefined : item.to}
                 className={({ isActive: linkActive }) =>
                   cn(
                     'block px-3 py-2 transition-colors hover:bg-muted',

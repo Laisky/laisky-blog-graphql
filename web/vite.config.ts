@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
+import { consoleAssetHints } from './console-asset-hints.ts';
 import { finalizePrivateSourceMaps } from './scripts/finalize-private-sourcemaps.mjs';
 
 const reactVendorModule = /[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router|react-router-dom|cookie)[\\/]/;
@@ -60,7 +61,7 @@ export default defineConfig(({ mode }) => {
       sourcemaps: { disable: 'disable-upload' },
       telemetry: false,
       release: { inject: false, create: false, finalize: false },
-    })] : []), fingerprintedAssetContract, privateSourceMapQuarantine],
+    })] : []), fingerprintedAssetContract, consoleAssetHints(), privateSourceMapQuarantine],
     build: {
       sourcemap: privateSourceMaps ? 'hidden' : false,
       rollupOptions: {
