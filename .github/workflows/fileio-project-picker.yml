@@ -70,6 +70,8 @@ jobs:
         run: bash .scripts/check_system_owner.sh
       - name: FileIO and auth behavior tests with race detector
         run: go test -race -cover ./internal/mcp/files ./internal/mcp/auth
-      - name: FileIO and auth vet
+      - name: PostgreSQL memory replay tests with race detector
+        run: go test -race -cover ./internal/mcp/memory
+      - name: FileIO, auth and memory vet
         if: ${{ !cancelled() }}
-        run: go vet ./internal/mcp/files ./internal/mcp/auth
+        run: go vet ./internal/mcp/files ./internal/mcp/auth ./internal/mcp/memory
