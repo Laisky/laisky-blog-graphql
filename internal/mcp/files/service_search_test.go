@@ -60,7 +60,7 @@ func TestSearchUsesRequestAPIKeyForExternalCalls(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	embedder := &captureEmbedder{vector: pgvector.NewVector([]float32{1, 0})}
 	reranker := &captureRerankClient{}
@@ -94,7 +94,7 @@ func TestSearchEndToEnd(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 8
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -119,7 +119,7 @@ func TestSearchHonorsDeletes(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 8
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -146,7 +146,7 @@ func TestSearchFallbackWhenRerankFails(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	svc.rerank = stubRerankClient{err: errors.New("rerank backend unavailable")}
@@ -173,7 +173,7 @@ func TestSearchPathPrefixFilter(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -201,7 +201,7 @@ func TestSearchUpdatesLastServedOnlyForReturned(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 4
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -230,7 +230,7 @@ func TestSearchTenantIsolation(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	authA := AuthContext{APIKeyHash: "hash-a", APIKey: "key-a", UserIdentity: "user:a"}
@@ -266,7 +266,7 @@ func TestSearchFallsBackWhenSemanticBackendFails(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -295,7 +295,7 @@ func TestSearchKeepsLexicalResultsWhenEmbeddingFails(t *testing.T) {
 	settings.Index.RetryMax = 2
 	settings.Index.RetryBackoff = 0
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, errTestEmbedder{})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -331,7 +331,7 @@ func TestSearchKeepsLexicalResultsWhenCredentialMissing(t *testing.T) {
 	settings.Index.RetryMax = 2
 	settings.Index.RetryBackoff = 0
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -384,7 +384,7 @@ func TestSearchFallbackReturnsResultsBeforeIndexReady(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -408,7 +408,7 @@ func TestSearchWildcardSpansProjects(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -445,7 +445,7 @@ func TestSearchProjectFieldNamesPhysicalSource(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -485,7 +485,7 @@ func TestSearchWildcardHonorsTenantIsolation(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	authA := AuthContext{APIKeyHash: "hash-a", APIKey: "key-a", UserIdentity: "user:a"}
@@ -523,7 +523,7 @@ func TestSearchWildcardHonorsPathPrefix(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -557,7 +557,7 @@ func TestSearchWildcardRawFallbackPopulatesProject(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -585,7 +585,7 @@ func TestSearchWildcardEmptyAuthRejected(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = true
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 
@@ -600,7 +600,7 @@ func TestNonSearchOperationsRejectWildcard(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = true
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -648,7 +648,7 @@ func TestSearchFallbackHonorsPathPrefix(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 10
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}

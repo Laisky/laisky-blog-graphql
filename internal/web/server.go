@@ -243,7 +243,8 @@ func RunServerContext(ctx context.Context, addr string, resolver *Resolver) erro
 			mcp.WithResourceMetadataURL(resourceMetadataURL),
 		}
 		if resolver.args.FilesService != nil {
-			options = append(options, mcp.WithFileHistoryReader(resolver.args.FilesService))
+			options = append(options, mcp.WithFileHistoryReader(resolver.args.FilesService),
+				mcp.WithAtomicFileService(resolver.args.FilesService))
 		}
 		mcpServer, err := mcp.NewServer(
 			resolver.args.WebSearchProvider,

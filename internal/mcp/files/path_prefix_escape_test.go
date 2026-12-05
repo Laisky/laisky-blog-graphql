@@ -14,7 +14,7 @@ func newPrefixTestService(t *testing.T) (*Service, AuthContext) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	return svc, AuthContext{APIKeyHash: "prefix-hash", APIKey: "prefix-key", UserIdentity: "user:prefix"}
 }

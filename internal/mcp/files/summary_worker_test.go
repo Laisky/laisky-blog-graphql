@@ -58,7 +58,7 @@ func newSummaryTestService(t *testing.T, stub FileSummarizer) (*Service, func(ti
 	settings.Index.RetryMax = 2
 	settings.Index.RetryBackoff = time.Second
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	svc.summarizer = stub

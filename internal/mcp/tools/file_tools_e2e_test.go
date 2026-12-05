@@ -228,7 +228,7 @@ func newE2EFileService(t *testing.T, allowRootWipe bool) *files.Service {
 	settings := files.LoadSettingsFromConfig()
 	settings.AllowRootWipe = allowRootWipe
 	settings.Search.Enabled = true
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 	settings.Index.BatchSize = 20
 	settings.Index.ChunkBytes = 64
 	settings.Security.EncryptionKEKs = map[uint16]string{1: base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))}

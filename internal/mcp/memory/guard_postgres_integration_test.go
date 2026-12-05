@@ -28,7 +28,7 @@ func TestPostgresAfterTurnReplayPreservesCommittedBytes(t *testing.T) {
 
 	settings := files.LoadSettingsFromConfig()
 	settings.Search.Enabled = false
-	settings.MaxProjectBytes = 2_000_000
+	settings.MaxTenantBytes = 2_000_000
 	settings.MaxFileBytes = 1_000_000
 	settings.MaxPayloadBytes = 1_000_000
 	settings.Index.FileSummary.Enabled = false
@@ -73,9 +73,12 @@ func TestPostgresAfterTurnReplayPreservesCommittedBytes(t *testing.T) {
 	_, err = db.ExecContext(ctx, "INSERT INTO turn_guards (api_key_hash, project, session_id, turn_id, status, updated_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $6)",
 		auth.APIKeyHash, req.Project, req.SessionID, req.TurnID, turnGuardStatusProcessing, now)
 	require.NoError(t, err)
-	busy, ok := AsError(svc.AfterTurn(ctx, auth, req))
-	require.True(t, ok)
-	require.Equal(t, ErrCodeResourceBusy, busy.Code)
+	busy := svc.AfterTurn(ctx, auth, req)
+	if typed, ok := AsError(busy); ok {
+		require.Equal(t, ErrCodeResourceBusy, typed.Code)
+	} else {
+		require.True(t, files.IsCode(busy, files.ErrCodeResourceBusy), "%v", busy)
+	}
 	stillBefore, err := fs.Read(ctx, auth, req.Project, runtimePath, 0, -1)
 	require.NoError(t, err)
 	require.Equal(t, before, stillBefore)

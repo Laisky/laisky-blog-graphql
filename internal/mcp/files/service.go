@@ -69,6 +69,7 @@ func NewServiceWithContext(ctx context.Context, db *sql.DB, settings Settings, e
 	if db == nil {
 		return nil, errors.New("sql db is required")
 	}
+	normalizeFileIOLimits(&settings)
 	if logger == nil {
 		logger = log.Logger.Named("mcp_files_service")
 	}

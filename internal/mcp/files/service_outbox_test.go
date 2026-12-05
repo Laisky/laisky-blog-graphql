@@ -62,7 +62,7 @@ func TestWriteDeleteAndRenamePersistExpectedIndexJobs(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 20
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -101,7 +101,7 @@ func TestRenameDirectoryEnqueuesPerFileJobs(t *testing.T) {
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 20
 	settings.Index.ChunkBytes = 64
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}

@@ -1,0 +1,62 @@
+package files
+
+import (
+	"context"
+	"database/sql"
+
+	errors "github.com/Laisky/errors/v2"
+)
+
+// tenantUsage counts live physical entries once, including @DEFAULT, and does
+// not count logical overlay views, tombstones, versions or search outbox rows.
+type tenantUsage struct {
+	bytes int64
+	files int64
+}
+
+func (s *Service) readTenantUsage(ctx context.Context, q sqlQueryer, tenant, owner string) (tenantUsage, error) {
+	var usage tenantUsage
+	err := q.QueryRowContext(ctx, rebindSQL(`SELECT COALESCE(SUM(size), 0), COUNT(*)
+		FROM mcp_files WHERE apikey_hash = ? AND deleted = FALSE AND system_owner = ?`, s.isPostgres),
+		tenant, owner).Scan(&usage.bytes, &usage.files)
+	return usage, errors.Wrap(err, "read live FileIO tenant usage")
+}
+
+// admitTenantUsage refuses growth above a satisfied ceiling or in an already
+// exceeded dimension while letting legacy users reduce their usage in place.
+func (s *Service) admitTenantUsage(before, after tenantUsage) error {
+	if after.bytes > max(before.bytes, s.settings.MaxTenantBytes) {
+		recordFileIOAdmissionRefusal("tenant_quota")
+		return NewError(ErrCodeQuotaExceeded, "tenant active file storage quota exceeded", false)
+	}
+	if after.files > max(before.files, s.settings.MaxTenantFiles) {
+		recordFileIOAdmissionRefusal("tenant_quota")
+		return NewError(ErrCodeQuotaExceeded, "tenant active file count quota exceeded", false)
+	}
+	return nil
+}
+
+func (s *Service) admitIndividualSize(existing *File, size int64) error {
+	limit := s.settings.MaxFileBytes
+	if existing != nil {
+		limit = max(limit, existing.Size)
+	}
+	return ValidateFileSize(size, limit)
+}
+
+// admitOrdinaryWrite runs with the same tenant mutation lock as atomic
+// FileIO. A replacing or reducing write does not need a quota scan.
+func (s *Service) admitOrdinaryWrite(ctx context.Context, tx *sql.Tx, tenant, owner string, existing *File, size int64) error {
+	delta := tenantUsage{bytes: size, files: 1}
+	if existing != nil {
+		delta = tenantUsage{bytes: size - existing.Size}
+	}
+	if delta.bytes <= 0 && delta.files <= 0 {
+		return nil
+	}
+	before, err := s.readTenantUsage(ctx, tx, tenant, owner)
+	if err != nil {
+		return err
+	}
+	return s.admitTenantUsage(before, tenantUsage{bytes: before.bytes + delta.bytes, files: before.files + delta.files})
+}

@@ -75,7 +75,7 @@ func (service *Service) BeforeTurn(ctx context.Context, auth files.AuthContext, 
 		return BeforeTurnResponse{}, errors.WithStack(err)
 	}
 
-	engine, err := service.newEngineForAuth(auth)
+	engine, err := service.newEngineForAuth(ctx, auth, request.Project)
 	if err != nil {
 		return BeforeTurnResponse{}, errors.WithStack(err)
 	}
@@ -108,7 +108,15 @@ func (service *Service) AfterTurn(ctx context.Context, auth files.AuthContext, r
 		return errors.WithStack(err)
 	}
 
-	err := withSessionLock(ctx, service.db, auth.APIKeyHash, request.Project, request.SessionID, service.settings.SessionLockTimeout, func(tx *sql.Tx) error {
+	native, err := service.nativeStorage(ctx, auth, request.Project)
+	if err != nil && !errors.Is(err, errNativeAtomicUnavailable) {
+		return err
+	}
+	if native != nil {
+		return service.afterTurnNativeAtomic(ctx, auth, request, native)
+	}
+
+	err = withSessionLock(ctx, service.db, auth.APIKeyHash, request.Project, request.SessionID, service.settings.SessionLockTimeout, func(tx *sql.Tx) error {
 		claimed, claimErr := service.claimAfterTurnGuard(ctx, tx, auth, request)
 		if claimErr != nil {
 			return claimErr
@@ -117,7 +125,7 @@ func (service *Service) AfterTurn(ctx context.Context, auth files.AuthContext, r
 			return nil
 		}
 
-		engine, engineErr := service.newEngineForAuth(auth)
+		engine, engineErr := service.newEngineForAuth(ctx, auth, request.Project)
 		if engineErr != nil {
 			return errors.WithStack(engineErr)
 		}
@@ -139,15 +147,70 @@ func (service *Service) AfterTurn(ctx context.Context, auth files.AuthContext, r
 	return nil
 }
 
+// An expected, private sentinel aborts the staged duplicate and prevents
+// optional post-commit SDK telemetry from counting the same turn again.
+var errTurnAlreadyCommitted = files.NewError(files.ErrCodeAlreadyExists, "memory turn is already committed", false)
+
+// afterTurnNativeAtomic checks a durable completed marker before triggering
+// optional model calls, then rechecks/claims it in the same SQL transaction
+// as the version-checked FileIO writes. No model runs inside that transaction.
+func (service *Service) afterTurnNativeAtomic(ctx context.Context, auth files.AuthContext, request AfterTurnRequest, native *nativeAtomicStorage) error {
+	var done bool
+	err := service.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM turn_guards
+		WHERE api_key_hash = $1 AND project = $2 AND session_id = $3 AND turn_id = $4 AND status = $5)`,
+		auth.APIKeyHash, request.Project, request.SessionID, request.TurnID, turnGuardStatusDone).Scan(&done)
+	if err != nil || done {
+		return errors.Wrap(err, "read completed memory turn")
+	}
+
+	native.guard = func(ctx context.Context, tx *sql.Tx, apply func() error) error {
+		claimed, err := service.claimAfterTurnGuard(ctx, tx, auth, request)
+		if err != nil {
+			if typed, ok := AsError(err); ok && typed.Code == ErrCodeResourceBusy {
+				return files.NewError(files.ErrCodeResourceBusy, typed.Message, true)
+			}
+			return err
+		}
+		if !claimed {
+			return errTurnAlreadyCommitted
+		}
+		if err := apply(); err != nil {
+			return err
+		}
+		return service.markAfterTurnDone(ctx, tx, auth, request)
+	}
+	engine, err := service.newEngineForStorage(auth, native)
+	if err != nil {
+		return err
+	}
+	err = engine.AfterTurn(ctx, toSDKAfterTurnInput(request))
+	if errors.Is(err, errTurnAlreadyCommitted) {
+		return nil
+	}
+	return errors.Wrap(err, "commit atomic memory turn")
+}
+
 // RunMaintenance runs compaction and retention cleanup for one session.
 func (service *Service) RunMaintenance(ctx context.Context, auth files.AuthContext, request SessionRequest) error {
 	if err := validateSessionRequest(auth, request); err != nil {
 		return errors.WithStack(err)
 	}
 
-	err := withSessionLock(ctx, service.db, auth.APIKeyHash, request.Project, request.SessionID, service.settings.SessionLockTimeout, func(tx *sql.Tx) error {
+	native, err := service.nativeStorage(ctx, auth, request.Project)
+	if err != nil && !errors.Is(err, errNativeAtomicUnavailable) {
+		return err
+	}
+	if native != nil {
+		engine, err := service.newEngineForStorage(auth, native)
+		if err != nil {
+			return err
+		}
+		return errors.Wrap(engine.RunMaintenance(ctx, request.Project, request.SessionID), "run atomic maintenance")
+	}
+
+	err = withSessionLock(ctx, service.db, auth.APIKeyHash, request.Project, request.SessionID, service.settings.SessionLockTimeout, func(tx *sql.Tx) error {
 		_ = tx
-		engine, engineErr := service.newEngineForAuth(auth)
+		engine, engineErr := service.newEngineForAuth(ctx, auth, request.Project)
 		if engineErr != nil {
 			return errors.WithStack(engineErr)
 		}
@@ -171,7 +234,7 @@ func (service *Service) ListDirWithAbstract(ctx context.Context, auth files.Auth
 		return ListDirWithAbstractResponse{}, errors.WithStack(err)
 	}
 
-	engine, err := service.newEngineForAuth(auth)
+	engine, err := service.newEngineForAuth(ctx, auth, request.Project)
 	if err != nil {
 		return ListDirWithAbstractResponse{}, errors.WithStack(err)
 	}

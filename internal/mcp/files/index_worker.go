@@ -34,6 +34,9 @@ func (s *Service) StartIndexWorkers(ctx context.Context) error {
 	if s == nil {
 		return errors.New("file service is nil")
 	}
+	if s.isPostgres {
+		go s.runAtomicMetadataMaintenance(ctx)
+	}
 	count := s.settings.Index.Workers
 	if count <= 0 {
 		return nil

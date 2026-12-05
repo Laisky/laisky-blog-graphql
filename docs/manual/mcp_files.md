@@ -485,7 +485,7 @@ Rename one file, optionally into another project. The Web FileIO Rename form def
     to a directory: a directory move with `overwrite=true` fails with `INVALID_ARGUMENT`.
   - `target_project`: destination project for a cross-project move. Omit it or pass `""` to rename within `project`.
     `to_path`, the collision and overwrite rules, `expected_destination_version` and `destination_must_not_exist`
-    all apply in `target_project`, and the moved bytes count against its storage quota. The file keeps its identity
+    all apply in `target_project`. Moves do not double-count against the tenant quota. The file keeps its identity
     and version history; its revision advances, so re-read before editing it again. `"*"` is rejected.
     A `@DEFAULT` file at `to_path` is not a collision: the moved file overrides it in `target_project`. A file that
     `project` inherits from `@DEFAULT` is moved out of `@DEFAULT`, not copied ([section 9.2](#92-what-changes-are-global)).
@@ -566,7 +566,7 @@ Success response example:
 - `NOT_EMPTY`: directory is not empty and `recursive=false`
 - `PERMISSION_DENIED`: missing permission or forbidden operation (for example root delete)
 - `PAYLOAD_TOO_LARGE`: write payload exceeds limit
-- `QUOTA_EXCEEDED`: project storage quota exceeded
+- `QUOTA_EXCEEDED`: tenant active storage/file-count or atomic receipt quota exceeded
 - `RESOURCE_BUSY`: the write lock did not become available within five seconds. The mutation did not change any files. Retry with short randomized backoff and the same preconditions. A version conflict requires a fresh read; do not assume an interrupted or ambiguous write can be replayed.
 - `REQUEST_CANCELED` / `REQUEST_TIMEOUT`: the caller canceled or reached its own request deadline before the mutation began. These non-retryable responses are distinct from lock contention. The HTTP route returns 408 if it can still respond, and sends no error body on client disconnect.
 - An internal mutation failure is not a safe replay signal. If a commit might have reached the database, read the current file/version before deciding what to do next.
@@ -765,3 +765,13 @@ project that stores it. For example, a search in `web` while it overrides
   other key.
 - The memory tools' default project name `default` is unrelated to `@DEFAULT`.
   Memory maintenance changes only the project's own files, never a shared default.
+
+### Native atomic FileIO limits
+
+An authenticated tenant shares **100 MB (100,000,000 bytes)** of active file content and **65,535 active files** across its physical projects. `@DEFAULT` is counted once, and there is no per-project quota. This does not measure total database space: historical versions, deleted rows, indexing state, and isolated system-owned files have separate lifecycles. New or growing files cannot exceed **4 MB**; the ordinary per-request payload limit can be lower. Existing over-limit files stay readable and deletable. A mutation may reduce or preserve usage in an exceeded dimension without increasing it or newly exceeding another limit.
+
+Atomic FileIO accepts **256 required** and **16 optional** operations, **4 MB submitted write content** and **4 MB cumulative logical file work**. MB means 1,000,000 bytes. For work accounting, a write costs the larger of the previous and resulting size, and a delete costs the removed size. Each operation is counted separately. This is a logical limit, not a WAL/disk-size estimate. Optional work is tried only after required work fits; it may be dropped without failing the required changes. An oversized legacy scope can be cleaned up with ordinary FileIO. A single atomic snapshot returns metadata for at most **4,096 physical files**; this response cap does not reduce tenant storage or file-count allowance.
+
+A namespace revision is opaque and valid for **one hour** for new work. A retained successful request ID with the exact original payload acknowledges success even if its snapshot is stale or expired. Receipts are retained for **seven days**, capped at **50,000 live receipts per tenant**; at capacity new mutating batches are refused with `QUOTA_EXCEEDED` while existing replays and ordinary FileIO continue. Read-only validations consume no receipt. After a receipt expires, the original request is not executable. Re-read current state and resolve the original intent before submitting a newly planned mutation with a new ID. The server retains up to **100,000 namespace clocks per tenant**; when it reclaims them it invalidates older snapshots for that tenant. A new snapshot is usable without changing user data.
+
+On upgrade, legacy successful receipts receive the seven-day retention window. An older unsigned revision without its retained matching receipt cannot commit; reread and reconcile before planning new work.
