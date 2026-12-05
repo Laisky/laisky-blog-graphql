@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isStaleChunkError, preloadConsoleRoute, reloadForStaleChunk } from './route-modules';
+import { isStaleChunkError, reloadForStaleChunk } from './route-modules';
 
 vi.mock('@/features/mcp/settings/page', () => {
   throw new TypeError('Failed to fetch dynamically imported module: /assets/page-old.js');
@@ -167,18 +167,5 @@ describe('reloadForStaleChunk', () => {
 
     expect(reloadForStaleChunk({ storage: memoryStorage(), build: 'build-a', reload })).toBe('offline');
     expect(reload).not.toHaveBeenCalled();
-  });
-});
-
-describe('preloadConsoleRoute', () => {
-  it('ignores paths that are not code-split console pages', () => {
-    expect(() => preloadConsoleRoute('/')).not.toThrow();
-    expect(() => preloadConsoleRoute('/tools/unknown')).not.toThrow();
-  });
-
-  it('swallows a failed warm-up so it never surfaces as an unhandled rejection', async () => {
-    preloadConsoleRoute('/settings');
-    // Let the rejected import settle; vitest fails the run on an unhandled rejection.
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 });

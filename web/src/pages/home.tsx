@@ -341,7 +341,7 @@ function ToolCard({
       );
     }
     return (
-      <Link to={href} className="block h-full no-underline">
+      <Link to={href} data-console-warm={href} className="block h-full no-underline">
         {content}
       </Link>
     );

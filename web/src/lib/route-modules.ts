@@ -3,11 +3,10 @@
  *
  * Each page is reached through a dynamic import, so a first visit downloads the
  * shell plus the one page it lands on instead of every console and SSO screen.
- * The module system memoizes each import, so warming a route on hover and then
- * navigating to it fetches the chunk only once.
  */
 import type { ComponentType } from 'react';
 
+import { consoleRoutePaths } from './console-route-paths';
 import { resolveStorage, type StorageLike } from './safe-storage';
 
 /** ConsolePage describes one code-split console page: where it lives and how to load it. */
@@ -22,20 +21,19 @@ export interface ConsolePage {
 
 /**
  * consolePages is the single registry of code-split console pages. The MCP router
- * builds its routes from it and preloadConsoleRoute warms chunks from it, so adding
- * or renaming a page here updates both.
+ * builds its routes from it. The related paths also identify built asset hints.
  */
 export const consolePages: readonly ConsolePage[] = [
-  { path: '/tools/ask_user', load: () => import('@/features/mcp/ask-user/page').then((m) => m.AskUserPage) },
-  { path: '/tools/get_user_requests', load: () => import('@/features/mcp/user-requests/page').then((m) => m.UserRequestsPage) },
-  { path: '/tools/web_search', load: () => import('@/features/mcp/web-search/page').then((m) => m.WebSearchPage) },
-  { path: '/tools/web_fetch', load: () => import('@/features/mcp/web-fetch/page').then((m) => m.WebFetchPage) },
-  { path: '/tools/extract_key_info', load: () => import('@/features/mcp/extract-key-info/page').then((m) => m.ExtractKeyInfoPage) },
-  { path: '/tools/file_io', load: () => import('@/features/mcp/file-io/page').then((m) => m.FileIOPage) },
-  { path: '/tools/memory', load: () => import('@/features/mcp/memory/page').then((m) => m.MemoryPage) },
-  { path: '/tools/call_log', load: () => import('@/features/mcp/call-log/page').then((m) => m.CallLogPage) },
-  { path: '/settings', load: () => import('@/features/mcp/settings/page').then((m) => m.SettingsPage) },
-  { path: '/debug', pattern: '/debug/*', load: () => import('@/features/mcp/inspector/page').then((m) => m.InspectorPage) },
+  { path: consoleRoutePaths['ask-user'], load: () => import('@/features/mcp/ask-user/page').then((m) => m.AskUserPage) },
+  { path: consoleRoutePaths['user-requests'], load: () => import('@/features/mcp/user-requests/page').then((m) => m.UserRequestsPage) },
+  { path: consoleRoutePaths['web-search'], load: () => import('@/features/mcp/web-search/page').then((m) => m.WebSearchPage) },
+  { path: consoleRoutePaths['web-fetch'], load: () => import('@/features/mcp/web-fetch/page').then((m) => m.WebFetchPage) },
+  { path: consoleRoutePaths['extract-key-info'], load: () => import('@/features/mcp/extract-key-info/page').then((m) => m.ExtractKeyInfoPage) },
+  { path: consoleRoutePaths['file-io'], load: () => import('@/features/mcp/file-io/page').then((m) => m.FileIOPage) },
+  { path: consoleRoutePaths['memory'], load: () => import('@/features/mcp/memory/page').then((m) => m.MemoryPage) },
+  { path: consoleRoutePaths['call-log'], load: () => import('@/features/mcp/call-log/page').then((m) => m.CallLogPage) },
+  { path: consoleRoutePaths['settings'], load: () => import('@/features/mcp/settings/page').then((m) => m.SettingsPage) },
+  { path: consoleRoutePaths['inspector'], pattern: '/debug/*', load: () => import('@/features/mcp/inspector/page').then((m) => m.InspectorPage) },
 ];
 
 /** ssoPageModules maps every code-split SSO page to the dynamic import that loads it. */
@@ -45,20 +43,6 @@ export const ssoPageModules = {
   profile: () => import('@/pages/sso-profile'),
   tokenDetails: () => import('@/pages/sso-token-details'),
 } as const;
-
-const consolePageLoaders: ReadonlyMap<string, ConsolePage['load']> = new Map(consolePages.map((page) => [page.path, page.load]));
-
-/**
- * preloadConsoleRoute starts downloading the page chunk for a console path the user
- * is about to open (pointer hover or keyboard focus on its link). It accepts the
- * router-relative path and ignores unknown paths and load failures, because the
- * navigation itself retries the import and reports any error through the router.
- */
-export function preloadConsoleRoute(path: string): void {
-  consolePageLoaders
-    .get(path)?.()
-    .catch(() => undefined);
-}
 
 const staleChunkRecoveryKey = 'route-chunk-recovery';
 // rememberedBuildLimit bounds the guard's size. A reload loop would need the server to
