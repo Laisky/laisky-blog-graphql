@@ -36,3 +36,21 @@ go test -race -p 1 ./internal/mcp/files ./internal/mcp/memory ./internal/mcp/too
 Set `FILEIO_TEST_POSTGRES_DSN` for both commands (`MCP_FILES_TEST_POSTGRES_DSN`
 for PostgreSQL-specific mutation-lock fixtures as well). Keep execution serial
 across packages because PostgreSQL tenant advisory keys are database-wide.
+
+## Receipt and test-fixture review follow-up
+
+- The same tenant-scoped receipt admission check covers applied batches and
+  successful guards that skip file work. Exact retained receipts replay before
+  admission; explicitly empty snapshot checks still publish nothing.
+- Admission can reclaim one bounded page of expired legacy receipts and count
+  only the live rows, up to the cap, when expired backlog remains.
+- On PostgreSQL 17.12, two concurrent initializations of a fresh pgvector
+  extension reproduced a collision on `pg_extension_name_index`. Both passed
+  after the extension was installed once. The dispatch workflow now installs
+  it before Go starts its parallel package tests.
+- The old public SDK benchmark exhausted its 64 KiB tenant fixture in a
+  requested 400-iteration run. With a fresh tenant every eight turns, the same
+  benchmark completed 1,000 iterations without changing the quota. Tenant
+  fixture construction is outside the timer. This long run validates
+  isolation, not a speedup over the original 12-operation measurements;
+  the session-length distributions differ.

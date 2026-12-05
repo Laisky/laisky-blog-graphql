@@ -17,7 +17,9 @@ import (
 
 // BenchmarkFileIOPostgres runs ordinary 128-byte operations and a realistic
 // 128-byte prompt through the public SDK/memory route on disposable PostgreSQL.
-// Use a quiet cluster for representative cluster-wide WAL bytes per operation.
+// SDK turns use bounded eight-turn sessions per tenant, so benchmark duration
+// does not change the workload or hit the fixture's tenant quota. Use a quiet
+// cluster for representative cluster-wide WAL bytes per operation.
 func BenchmarkFileIOPostgres(b *testing.B) {
 	const key, project = "fixture-benchmark", "bench"
 	for _, name := range []string{"write", "delete", "rename", "sdk_turn"} {
@@ -26,9 +28,18 @@ func BenchmarkFileIOPostgres(b *testing.B) {
 			ctx := b.Context()
 			auth, ok := files.AuthFromVerified(authtest.Verified(key))
 			require.True(b, ok)
-			sdk, _ := makeSDK(key)
-			engine, err := sdkmemory.NewEngine(sdk, sdkmemory.Config{})
-			require.NoError(b, err)
+			newEngine := func(tenant string) *sdkmemory.StandardEngine {
+				b.Helper()
+				sdk, _ := makeSDK(tenant)
+				engine, err := sdkmemory.NewEngine(sdk, sdkmemory.Config{})
+				require.NoError(b, err)
+				return engine
+			}
+			const turnsPerTenant = 8
+			var engine *sdkmemory.StandardEngine
+			if name == "sdk_turn" {
+				engine = newEngine(key)
+			}
 			payload := strings.Repeat("example context ", 8)
 			store := func(path string) {
 				_, err := service.Write(ctx, auth, project, path, payload, "utf-8", 0, files.WriteModeTruncate)
@@ -57,6 +68,13 @@ func BenchmarkFileIOPostgres(b *testing.B) {
 					_, err := service.Rename(ctx, auth, files.RenameRequest{Project: project, FromPath: from, ToPath: to})
 					require.NoError(b, err)
 				case "sdk_turn":
+					if i > 0 && i%turnsPerTenant == 0 {
+						// Client setup publishes no data and does not count
+						// toward timed work or WAL. Keep the quota fixture as-is.
+						b.StopTimer()
+						engine = newEngine(key + "-" + strconv.Itoa(i/turnsPerTenant))
+						b.StartTimer()
+					}
 					require.NoError(b, engine.AfterTurn(ctx, sdkmemory.AfterTurnInput{
 						Project: project, SessionID: "session", TurnID: strconv.Itoa(i), UserID: "example",
 						InputItems: []sdkmemory.ResponseItem{{Type: "message", Role: "user", Content: []sdkmemory.ResponseContentPart{

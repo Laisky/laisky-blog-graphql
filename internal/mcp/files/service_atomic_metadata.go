@@ -130,17 +130,34 @@ func ensureAtomicReceiptCapacity(ctx context.Context, tx *sql.Tx, auth AuthConte
 		return nil
 	}
 
-	// At capacity, remove only expired receipts. This is a bounded operation
-	// backed by the tenant/expiry index; no tenant-wide receipt count scan.
+	// At capacity, reclaim expired receipts in a bounded batch using the
+	// tenant/expiry index. Usually this is sufficient for direct admission.
 	nPruned, err := pruneAtomicReceipts(ctx, tx, auth.APIKeyHash)
 	if err != nil {
 		return err
 	}
-	if n-nPruned >= limit {
-		recordFileIOAdmissionRefusal("receipt_quota")
-		return NewError(ErrCodeQuotaExceeded, "tenant atomic commit receipt limit reached", false)
+	if n-nPruned < limit {
+		return nil
 	}
-	return nil
+	if nPruned > 0 {
+		// A migrated tenant can still have more physical rows than the cap
+		// after one bounded reclaim. Count only live receipts in this rare
+		// path, stopping at the cap; expired backlog must not block new work.
+		var full bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM mcp_file_atomic_receipts
+			WHERE apikey_hash = $1 AND expires_at > mcp_file_atomic_now()
+			ORDER BY expires_at OFFSET $2 LIMIT 1
+		)`, auth.APIKeyHash, limit-1).Scan(&full)
+		if err != nil {
+			return errors.Wrap(err, "read live atomic receipt capacity")
+		}
+		if !full {
+			return nil
+		}
+	}
+	recordFileIOAdmissionRefusal("receipt_quota")
+	return NewError(ErrCodeQuotaExceeded, "tenant atomic commit receipt limit reached", false)
 }
 
 func recordAtomicOutcome(ctx context.Context, tx *sql.Tx, auth AuthContext, project, requestID, digest string) error {

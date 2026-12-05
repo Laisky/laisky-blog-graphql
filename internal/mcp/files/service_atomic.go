@@ -259,12 +259,23 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		if err != nil {
 			return err
 		}
-		mutating := len(required) != 0 || len(optional) != 0 || guard != nil
+		// Admit before file work, but cover a trusted guard that skips apply.
+		// Cache refusal as well, so a guard cannot obscure it by returning nil
+		// or cause a second pass over expired receipts in this transaction.
+		var receiptAdmissionChecked bool
+		var receiptAdmissionErr error
+		admitReceipt := func() error {
+			if !receiptAdmissionChecked {
+				receiptAdmissionErr = ensureAtomicReceiptCapacity(ctx, tx, auth)
+				receiptAdmissionChecked = true
+			}
+			return receiptAdmissionErr
+		}
 		apply := func() error {
-			if err := validateAtomicSnapshotRevision(ctx, tx, auth, project, root, revision); err != nil || !mutating {
+			if err := validateAtomicSnapshotRevision(ctx, tx, auth, project, root, revision); err != nil {
 				return err
 			}
-			if err := ensureAtomicReceiptCapacity(ctx, tx, auth); err != nil {
+			if err := admitReceipt(); err != nil {
 				return err
 			}
 			remaining := int64(maxAtomicWorkBytes)
@@ -281,7 +292,12 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		} else {
 			err = guard(tx, apply)
 		}
-		if err != nil || !mutating {
+		if err != nil {
+			return err
+		}
+		// Every successful request on this path needs a receipt, even when
+		// all optional work is discarded or a guard does not call apply.
+		if err := admitReceipt(); err != nil {
 			return err
 		}
 		return recordAtomicOutcome(ctx, tx, auth, project, requestID, digest)

@@ -268,3 +268,89 @@ func dropTestAtomicFeatureSchema(t *testing.T, f *overlayFixture) {
 		DROP FUNCTION mcp_file_count_atomic_receipt(), mcp_file_atomic_now(), mcp_file_atomic_receipt_limit(), mcp_file_atomic_clock_limit();`)
 	require.NoError(t, err)
 }
+
+func TestAtomicMetadataPostgresDroppedOptionalRetainsReceipt(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	f.auth.APIKeyHash = "atomic-dropped-optional"
+	f.svc.settings.MaxPayloadBytes = 1
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	overrideAtomicTime(t, f, start)
+	const project, root, id = "alpha", "/meta", "optional"
+	snapshot := snapshotAtomic(t, f, project, root)
+	batch := []AtomicMutation{{Path: root + "/metric", Operation: "truncate", Content: "ok", Optional: true}}
+	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, id, batch))
+	require.Empty(t, snapshotAtomic(t, f, project, root).Files)
+	var used int
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, `SELECT receipt_count FROM mcp_file_atomic_tenants
+		WHERE apikey_hash = $1`, f.auth.APIKeyHash).Scan(&used))
+	require.Equal(t, 1, used)
+	overrideAtomicTime(t, f, start.Add(time.Hour))
+	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, id, batch))
+	changed := []AtomicMutation{{Path: root + "/metric", Operation: "truncate", Content: "no", Optional: true}}
+	err := f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, id, changed)
+	require.True(t, IsCode(err, ErrCodeInvalidArgument), "%v", err)
+}
+
+func TestAtomicMetadataPostgresGuardedReceiptAdmissionRollsBack(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	f.auth.APIKeyHash = "atomic-guard-admission"
+	overrideAtomicLimit(t, f, "receipt", 1)
+	const project, root = "alpha", "/meta"
+	_, err := f.svc.db.ExecContext(f.ctx, "CREATE TABLE guarded_fixture (value TEXT NOT NULL)")
+	require.NoError(t, err)
+	guard := func(tx *sql.Tx, apply func() error) error {
+		if _, err := tx.ExecContext(f.ctx, "INSERT INTO guarded_fixture VALUES ('done')"); err != nil {
+			return err
+		}
+		return apply()
+	}
+	first := []AtomicMutation{{Path: root + "/first", Operation: "truncate", Content: "one"}}
+	snapshot := snapshotAtomic(t, f, project, root)
+	require.NoError(t, f.svc.CommitAtomicWithGuard(f.ctx, f.auth, project, root, snapshot.Revision, "first", first, guard))
+	require.NoError(t, f.svc.CommitAtomicWithGuard(f.ctx, f.auth, project, root, snapshot.Revision, "first", first, guard),
+		"an exact retry must not apply the guard again or need capacity")
+	second := []AtomicMutation{{Path: root + "/second", Operation: "truncate", Content: "two"}}
+	afterFirst := snapshotAtomic(t, f, project, root)
+	err = f.svc.CommitAtomicWithGuard(f.ctx, f.auth, project, root, afterFirst.Revision, "second", second, guard)
+	require.True(t, IsCode(err, ErrCodeQuotaExceeded), "%v", err)
+	require.Equal(t, afterFirst.Files, snapshotAtomic(t, f, project, root).Files)
+	require.NoError(t, f.svc.ValidateAtomicRevision(f.ctx, f.auth, project, root, afterFirst.Revision))
+	var guards, receipts int
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT count(*) FROM guarded_fixture").Scan(&guards))
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT count(*) FROM mcp_file_atomic_receipts").Scan(&receipts))
+	require.Equal(t, 1, guards)
+	require.Equal(t, 1, receipts)
+}
+
+func TestAtomicMetadataPostgresExpiredLegacyReceiptsDoNotBlockAdmission(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	f.auth.APIKeyHash = "atomic-expired-legacy"
+	const project, root = "alpha", "/meta"
+	dropTestAtomicFeatureSchema(t, f)
+	for _, statement := range atomicSchemaStatements {
+		_, err := f.svc.db.ExecContext(f.ctx, statement)
+		require.NoError(t, err)
+	}
+	// Seed earlier successful receipt metadata directly in the legacy schema.
+	// The fixture is one small cleanup page plus one row, without generating
+	// batches or making concurrent requests to reach a limit.
+	_, err := f.svc.db.ExecContext(f.ctx, `INSERT INTO mcp_file_atomic_receipts (apikey_hash, project, request_id, digest)
+		SELECT $1, $2, 'legacy_' || n, 'fixture_digest' FROM generate_series(1, $3::integer) AS n`,
+		f.auth.APIKeyHash, project, atomicReceiptSweepSize+1)
+	require.NoError(t, err)
+	require.NoError(t, RunMigrations(f.ctx, f.svc.db, nil))
+	overrideAtomicLimit(t, f, "receipt", 1)
+	var expires time.Time
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT max(expires_at) FROM mcp_file_atomic_receipts").Scan(&expires))
+	overrideAtomicTime(t, f, expires)
+
+	snapshot := snapshotAtomic(t, f, project, root)
+	batch := []AtomicMutation{{Path: root + "/new", Operation: "truncate", Content: "one"}}
+	require.NoError(t, f.svc.CommitAtomic(f.ctx, f.auth, project, root, snapshot.Revision, "new", batch))
+	require.Equal(t, "one", f.read(project, root+"/new"))
+	var physical, live int
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, `SELECT count(*), count(*) FILTER (WHERE expires_at > mcp_file_atomic_now())
+		FROM mcp_file_atomic_receipts WHERE apikey_hash = $1`, f.auth.APIKeyHash).Scan(&physical, &live))
+	require.Equal(t, 2, physical, "one cleanup page plus the successful new receipt")
+	require.Equal(t, 1, live)
+}
