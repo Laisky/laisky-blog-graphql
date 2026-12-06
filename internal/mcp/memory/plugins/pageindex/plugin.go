@@ -191,7 +191,7 @@ func (p *Plugin) Write(ctx context.Context, auth files.AuthContext, project, pat
 func (p *Plugin) indexAndPublish(ctx context.Context, auth files.AuthContext, project, path, content string, refreshes int) error {
 	fullBytes := []byte(content)
 	sourceHash := files.HashFileContent(fullBytes)
-	storageProject := PageIndexStorageProject(auth, project)
+	ctx, storageProject := scopedStorageProject(ctx, auth, project)
 
 	if !isLongDocPath(path) {
 		// Unsupported extension (or no indexer): store a local deterministic summary
@@ -299,7 +299,7 @@ func (p *Plugin) publishUserRowSummary(ctx context.Context, auth files.AuthConte
 // Delete removes matching PageIndex trees and catalog entries before deleting
 // user files, so failures remain fail-closed and the same request can be retried.
 func (p *Plugin) Delete(ctx context.Context, auth files.AuthContext, project, path string, recursive bool) (files.DeleteResult, error) {
-	storageProject := PageIndexStorageProject(auth, project)
+	ctx, storageProject := scopedStorageProject(ctx, auth, project)
 	entries, err := p.indexEntriesForPath(ctx, storageProject, path, recursive)
 	if err != nil {
 		return files.DeleteResult{}, errors.Wrap(err, "list pageindex catalog entries for delete")
@@ -342,7 +342,7 @@ func (p *Plugin) Search(ctx context.Context, auth files.AuthContext, project, qu
 	if strings.TrimSpace(auth.APIKeyHash) == "" {
 		return files.SearchResult{}, errors.New("pageindex search requires authenticated caller")
 	}
-	storageProject := PageIndexStorageProject(auth, project)
+	ctx, storageProject := scopedStorageProject(ctx, auth, project)
 	return p.searcher.Run(ctx, SearchInput{
 		Project:    storageProject,
 		Query:      query,
@@ -386,15 +386,13 @@ func (p *Plugin) indexEntriesForPath(ctx context.Context, storageProject, target
 	return entries, nil
 }
 
-// PageIndexStorageProject namespaces the system catalog by tenant while keeping
-// the user-visible project name unchanged. SystemFS is intentionally bound to a
-// plugin-wide owner, so project names alone are insufficient for isolation.
+// PageIndexStorageProject returns the historical storage key for a logical project.
 func PageIndexStorageProject(auth files.AuthContext, project string) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte(auth.APIKeyHash))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(project))
-	return "tenant-" + hex.EncodeToString(h.Sum(nil))
+	return files.PageIndexStorageProject(auth, project)
+}
+
+func scopedStorageProject(ctx context.Context, auth files.AuthContext, project string) (context.Context, string) {
+	return files.WithPageIndexProject(ctx, auth, project), PageIndexStorageProject(auth, project)
 }
 
 func isLongDocPath(path string) bool {

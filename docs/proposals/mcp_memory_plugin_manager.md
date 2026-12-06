@@ -944,13 +944,41 @@ type SystemFS interface {
 func (s *Service) SystemNamespace(owner string) SystemFS  // owner must be non-empty
 ```
 
-Two usage rules:
+Usage rules:
 
 - The string passed to `SystemNamespace` is the literal `system_owner` value used in SQL.
   An empty string returns an error — there is no way to widen a `SystemFS` back into the
   user namespace.
 - A `SystemFS` instance for `owner="X"` cannot read/write rows where `system_owner != "X"`.
   This is a per-instance closure, not a runtime check the caller could bypass.
+
+**PageIndex accounting and upgrade.** PageIndex requires the server-verified
+FileIO tenant and the logical project on every tree, catalog, metadata, and
+refresh access. The project key is still the same SHA-256 of the tenant and
+project; its stored files, document IDs, and history are not rewritten. Each
+tenant has its own 100 MB (100,000,000 bytes) and 65,535 active PageIndex files
+across all projects. Ordinary user FileIO has a separate allowance. Admission
+holds the same PostgreSQL tenant transaction lock across projects and does not
+block reads, deletes, or non-growing replacements for existing over-limit data.
+
+Schema migration 4 backfills associations by hashing known user-owned project
+pairs from file rows (including tombstones) and history. It matches exact
+existing PageIndex keys, not path names or guesses, and does not rebuild
+indexes. A remaining unmatched legacy project is preserved untouched and is
+not usable by a different tenant. When the matching authenticated pair is next
+used, the service counts its existing bytes under the tenant lock before
+allowing further growth. It retains that association even when the first write
+is refused by quota. The final file deletion removes the accounting record,
+not the stored file history. Unknown legacy bytes cannot be attributed without
+a matching pair; they are not charged to other tenants or treated as new
+capacity for the project when it becomes accessible.
+
+The deployed API does not currently wire PageIndex. If running the standalone
+plugin, stop old PageIndex writers before the new build writes: old code does
+not participate in tenant admission. Roll out the new binary normally; no
+new configuration, data export, or manual backfill is required. PostgreSQL's
+[built-in SHA-256](https://www.postgresql.org/docs/17/functions-binarystring.html)
+keeps the forward match independent of extra extensions.
 
 The pageindex plugin obtains a `SystemFS` once at construction:
 

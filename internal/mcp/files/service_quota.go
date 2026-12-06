@@ -25,11 +25,15 @@ func (s *Service) readTenantUsage(ctx context.Context, q sqlQueryer, tenant, own
 // admitTenantUsage refuses growth above a satisfied ceiling or in an already
 // exceeded dimension while letting legacy users reduce their usage in place.
 func (s *Service) admitTenantUsage(before, after tenantUsage) error {
-	if after.bytes > max(before.bytes, s.settings.MaxTenantBytes) {
+	return admitUsage(before, after, tenantUsage{bytes: s.settings.MaxTenantBytes, files: s.settings.MaxTenantFiles})
+}
+
+func admitUsage(before, after, limit tenantUsage) error {
+	if after.bytes > max(before.bytes, limit.bytes) {
 		recordFileIOAdmissionRefusal("tenant_quota")
 		return NewError(ErrCodeQuotaExceeded, "tenant active file storage quota exceeded", false)
 	}
-	if after.files > max(before.files, s.settings.MaxTenantFiles) {
+	if after.files > max(before.files, limit.files) {
 		recordFileIOAdmissionRefusal("tenant_quota")
 		return NewError(ErrCodeQuotaExceeded, "tenant active file count quota exceeded", false)
 	}
@@ -54,9 +58,16 @@ func (s *Service) admitOrdinaryWrite(ctx context.Context, tx *sql.Tx, tenant, ow
 	if delta.bytes <= 0 && delta.files <= 0 {
 		return nil
 	}
+	if scope, ok := ctx.Value(pageIndexScopeKey{}).(pageIndexScope); ok && owner == PageIndexSystemOwner && tenant == pageIndexStorageIdentity {
+		before, err := s.readPageIndexTenantUsage(ctx, tx, scope.tenant)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		return admitUsage(before, tenantUsage{bytes: before.bytes + delta.bytes, files: before.files + delta.files}, s.pageIndexLimit)
+	}
 	before, err := s.readTenantUsage(ctx, tx, tenant, owner)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	return s.admitTenantUsage(before, tenantUsage{bytes: before.bytes + delta.bytes, files: before.files + delta.files})
 }

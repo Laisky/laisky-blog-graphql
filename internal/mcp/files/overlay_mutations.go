@@ -32,6 +32,10 @@ func (s *Service) deleteFiles(ctx context.Context, auth AuthContext, project, pa
 			}
 		}
 		deleted = len(targets)
+		if scope, ok := ctx.Value(pageIndexScopeKey{}).(pageIndexScope); ok && !enqueueIndex &&
+			systemOwnerFromContext(ctx) == PageIndexSystemOwner && auth.APIKeyHash == pageIndexStorageIdentity {
+			return s.forgetEmptyPageIndexProject(ctx, tx, scope)
+		}
 		return nil
 	})
 	return deleted, err

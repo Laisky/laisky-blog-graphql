@@ -65,7 +65,7 @@ func TestStructureTruncationIsPublishedAsDocumentLimit(t *testing.T) {
 	entry := h.entry(t, auth, "p", "/doc.md")
 	require.Equal(t, degradedDocumentLimit, entry.Degraded)
 	require.Empty(t, entry.RefreshAfter, "a structural limit is final for this content")
-	tree, err := h.plugin.store.GetTree(ctx, PageIndexStorageProject(auth, "p"), entry.DocID)
+	tree, err := h.plugin.store.GetTree(files.WithPageIndexProject(ctx, auth, "p"), PageIndexStorageProject(auth, "p"), entry.DocID)
 	require.NoError(t, err)
 	require.Equal(t, degradedDocumentLimit, tree.Degraded)
 	require.Len(t, tree.Structure, 3)

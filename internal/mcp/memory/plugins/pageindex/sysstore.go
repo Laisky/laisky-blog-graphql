@@ -13,7 +13,7 @@ import (
 )
 
 // SysOwner is the system_owner string used by every SystemFS write.
-const SysOwner = "pageindex"
+const SysOwner = files.PageIndexSystemOwner
 
 const sysStoreRoot = "/pageindex"
 
