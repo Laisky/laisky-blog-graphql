@@ -67,7 +67,7 @@ func backfillSQLitePageIndexTenants(ctx context.Context, tx *sql.Tx) error {
 		}
 		for _, pair := range page {
 			tenant, project = pair[0], pair[1]
-			key := PageIndexStorageProject(AuthContext{APIKeyHash: tenant}, project)
+			key := pageIndexStorageProject(tenant, project)
 			// system_owner-checked: only an exact legacy PageIndex namespace can be associated.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_pageindex_tenants (storage_project, tenant)
 				SELECT ?, ? WHERE EXISTS (SELECT 1 FROM mcp_files WHERE apikey_hash = ? AND project = ? AND system_owner = ? AND deleted = FALSE)

@@ -25,7 +25,11 @@ type pageIndexScope struct {
 // PageIndexStorageProject preserves the existing on-disk project key. Never
 // use it as a tenant key: it identifies only one tenant/project pair.
 func PageIndexStorageProject(auth AuthContext, project string) string {
-	digest := sha256.Sum256([]byte(auth.APIKeyHash + "\x00" + project))
+	return pageIndexStorageProject(auth.APIKeyHash, project)
+}
+
+func pageIndexStorageProject(tenant, project string) string {
+	digest := sha256.Sum256([]byte(tenant + "\x00" + project))
 	return "tenant-" + hex.EncodeToString(digest[:])
 }
 
