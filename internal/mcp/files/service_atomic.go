@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -189,6 +191,62 @@ func atomicDigest(value any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// atomicRequestDigest keeps the persisted JSON digest for valid UTF-8. For
+// malformed strings from direct Go callers, use a separate, lossless encoding
+// rather than letting JSON replace bytes. Mutation validation still decides
+// whether to apply or discard optional work.
+func atomicRequestDigest(root, revision string, mutations []AtomicMutation) (string, error) {
+	if !utf8.ValidString(root) || !utf8.ValidString(revision) {
+		return rawAtomicRequestDigest(root, revision, mutations), nil
+	}
+	for _, m := range mutations {
+		if !utf8.ValidString(m.Path) || !utf8.ValidString(m.Operation) || !utf8.ValidString(m.Content) {
+			return rawAtomicRequestDigest(root, revision, mutations), nil
+		}
+	}
+	return atomicDigest(struct {
+		Root, Revision string
+		Operations     []AtomicMutation
+	}{root, revision, mutations})
+}
+
+func rawAtomicRequestDigest(root, revision string, mutations []AtomicMutation) string {
+	h := sha256.New()
+	// A leading NUL cannot occur in a JSON object encoding. The marker
+	// disjoins this format from legacy digests without changing either the
+	// receipt schema or the namespace revision format.
+	_, _ = io.WriteString(h, "\x00fileio-atomic-request-v1")
+	writeUint := func(value uint64) {
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], value)
+		_, _ = h.Write(buf[:])
+	}
+	writeString := func(value string) {
+		writeUint(uint64(len(value)))
+		_, _ = io.WriteString(h, value)
+	}
+	writeString(root)
+	writeString(revision)
+	// Tag nil separately from a non-nil empty slice, just like legacy JSON.
+	if mutations == nil {
+		writeUint(0)
+	} else {
+		writeUint(uint64(len(mutations)) + 1)
+	}
+	for _, m := range mutations {
+		writeString(m.Path)
+		writeString(m.Operation)
+		writeString(m.Content)
+		writeUint(uint64(m.Offset)) // #nosec G115 -- Preserve the signed offset as its two's-complement bit pattern.
+		if m.Optional {
+			writeUint(1)
+		} else {
+			writeUint(0)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // ValidateAtomicRevision closes a staged read at a stable physical revision
 // without taking writer admission or leaving a commit receipt for a read.
 func (s *Service) ValidateAtomicRevision(ctx context.Context, auth AuthContext, project, root, revision string) error {
@@ -225,10 +283,7 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 	if err := validateAtomicRequestEnvelope(revision, mutations); err != nil {
 		return err
 	}
-	digest, err := atomicDigest(struct {
-		Root, Revision string
-		Operations     []AtomicMutation
-	}{root, revision, mutations})
+	digest, err := atomicRequestDigest(root, revision, mutations)
 	if err != nil {
 		return err
 	}
