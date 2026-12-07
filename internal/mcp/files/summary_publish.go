@@ -209,47 +209,53 @@ func (s *Service) PublishPluginSummary(ctx context.Context, auth AuthContext, pr
 	if err := ValidatePath(path); err != nil {
 		return false, errors.WithStack(err)
 	}
-	published := false
+	var published bool
 	err := s.withTenantLock(ctx, auth.APIKeyHash, func(tx *sql.Tx) error {
-		var curHash string
-		sel := `SELECT content_hash FROM mcp_files WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ? AND deleted = FALSE LIMIT 1`
-		if s.isPostgres {
-			sel += " FOR UPDATE"
-		}
-		scanErr := tx.QueryRowContext(ctx, rebindSQL(sel, s.isPostgres), auth.APIKeyHash, project, path, "").Scan(&curHash)
-		if errors.Is(scanErr, sql.ErrNoRows) {
-			return nil // row gone; nothing to publish
-		}
-		if scanErr != nil {
-			return errors.Wrap(scanErr, "load content hash for plugin summary")
-		}
-		if in.ExpectedContentHash != "" && curHash != "" && curHash != in.ExpectedContentHash {
-			return nil // stale writer
-		}
-		effHash := in.ExpectedContentHash
-		if effHash == "" {
-			effHash = curHash
-		}
-		now := s.clock()
-		if _, execErr := tx.ExecContext(ctx,
-			rebindSQL(`UPDATE mcp_files SET
-				file_summary = ?, summary_content_hash = ?, summary_word_count = ?,
-				summary_source = ?, summary_model = ?, summary_prompt_version = ?,
-				summary_generation_key = ?, summary_status = ?, summary_updated_at = ?,
-				summary_error_code = ?, content_hash = ?
-			WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ? AND deleted = FALSE`, s.isPostgres),
-			in.Summary, effHash, in.WordCount, string(in.Source), in.Model, in.PromptVersion, in.GenerationKey, string(in.Status), now, in.ErrorCode, effHash,
-			auth.APIKeyHash, project, path, "",
-		); execErr != nil {
-			return errors.Wrap(execErr, "publish plugin summary")
-		}
-		published = true
-		return nil
+		var err error
+		published, err = s.publishPluginSummaryTx(ctx, tx, auth, project, path, in)
+		return errors.WithStack(err)
 	})
 	if err != nil {
 		return false, errors.WithStack(err)
 	}
 	return published, nil
+}
+
+// publishPluginSummaryTx joins an existing authenticated tenant mutation.
+func (s *Service) publishPluginSummaryTx(ctx context.Context, tx *sql.Tx, auth AuthContext, project, path string, in PluginSummaryInput) (bool, error) {
+	var curHash string
+	sel := `SELECT content_hash FROM mcp_files WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ? AND deleted = FALSE LIMIT 1`
+	if s.isPostgres {
+		sel += " FOR UPDATE"
+	}
+	scanErr := tx.QueryRowContext(ctx, rebindSQL(sel, s.isPostgres), auth.APIKeyHash, project, path, "").Scan(&curHash)
+	if errors.Is(scanErr, sql.ErrNoRows) {
+		return false, nil // row gone; nothing to publish
+	}
+	if scanErr != nil {
+		return false, errors.Wrap(scanErr, "load content hash for plugin summary")
+	}
+	if in.ExpectedContentHash != "" && curHash != "" && curHash != in.ExpectedContentHash {
+		return false, nil // stale writer
+	}
+	effHash := in.ExpectedContentHash
+	if effHash == "" {
+		effHash = curHash
+	}
+	now := s.clock()
+	if _, execErr := tx.ExecContext(ctx,
+		rebindSQL(`UPDATE mcp_files SET
+			file_summary = ?, summary_content_hash = ?, summary_word_count = ?,
+			summary_source = ?, summary_model = ?, summary_prompt_version = ?,
+			summary_generation_key = ?, summary_status = ?, summary_updated_at = ?,
+			summary_error_code = ?, content_hash = ?
+		WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ? AND deleted = FALSE`, s.isPostgres),
+		in.Summary, effHash, in.WordCount, string(in.Source), in.Model, in.PromptVersion, in.GenerationKey, string(in.Status), now, in.ErrorCode, effHash,
+		auth.APIKeyHash, project, path, "",
+	); execErr != nil {
+		return false, errors.Wrap(execErr, "publish plugin summary")
+	}
+	return true, nil
 }
 
 // publishSummaryStandalone keeps the exact file revision check for publication.

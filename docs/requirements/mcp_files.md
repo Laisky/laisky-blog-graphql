@@ -79,9 +79,10 @@ Validation failures return `INVALID_PATH`.
 - Clients needing binary must encode to text (for example Base64) before writing.
 - The service must enforce:
   - max payload size per request
-  - max single file size
-  - max bytes per project
-- All limits are configurable in the service configuration file with safe defaults.
+  - at most 4,000,000 bytes for a new or growing individual file
+  - at most 100,000,000 active content bytes and 65,535 active user-file rows per authenticated tenant, across physical projects
+- The physical `@DEFAULT` layer is counted once. Inherited views, tombstones, history, the search outbox, and isolated system-owner files are not active user-file quota.
+- Lower ceilings can be configured; the former per-project setting no longer applies. Existing over-limit data remains readable, removable, and reducible without growth in an exceeded dimension.
 - No extra large-file indexing skip strategy is required, because upload size is already bounded by file-size limits.
 
 Violations return `PAYLOAD_TOO_LARGE` or `QUOTA_EXCEEDED`.
@@ -514,7 +515,8 @@ Environment variables are not a supported configuration source for FileIO in v1.
 - `settings.mcp.files.allow_root_wipe` (default: `false`)
 - `settings.mcp.files.max_payload_bytes`
 - `settings.mcp.files.max_file_bytes`
-- `settings.mcp.files.max_project_bytes`
+- `settings.mcp.files.max_tenant_bytes`
+- `settings.mcp.files.max_tenant_files`
 - `settings.mcp.files.list_limit_default` (default: `256`)
 - `settings.mcp.files.list_limit_max`
 - `settings.mcp.files.delete_retention_days`

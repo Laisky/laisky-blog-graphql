@@ -101,7 +101,16 @@ func (s *Service) WriteWith(ctx context.Context, auth AuthContext, project, path
 // writeWithinTx executes the write pipeline assuming the tenant lock is held.
 // Preconditions, content, historical preimage, and indexing outbox share this
 // transaction. The database trigger increments the revision on every write path.
-func (s *Service) writeWithinTx( //nolint:gocognit // write involves multiple validation and upsert steps
+func (s *Service) writeWithinTx(
+	ctx context.Context, tx *sql.Tx, auth AuthContext, project, path string,
+	content []byte, mode WriteMode, offset, bytesWritten int64, opts WriteOpts,
+) (int64, error) {
+	return s.applyWriteTx(ctx, tx, auth, project, path, content, mode, offset, bytesWritten, opts, true)
+}
+
+// applyWriteTx can defer quota admission to a transaction that verifies net
+// tenant usage before commit. Individual file-size checks always apply.
+func (s *Service) applyWriteTx( //nolint:gocognit // write involves multiple validation and upsert steps
 	ctx context.Context,
 	tx *sql.Tx,
 	auth AuthContext,
@@ -111,6 +120,7 @@ func (s *Service) writeWithinTx( //nolint:gocognit // write involves multiple va
 	offset int64,
 	bytesWritten int64,
 	opts WriteOpts,
+	admitQuota bool,
 ) (int64, error) {
 	owner := systemOwnerFromContext(ctx)
 	if opts.SystemOwner != "" {
@@ -153,11 +163,13 @@ func (s *Service) writeWithinTx( //nolint:gocognit // write involves multiple va
 		return 0, err
 	}
 	newSize := int64(len(newContent))
-	if err := ValidateFileSize(newSize, s.settings.MaxFileBytes); err != nil {
+	if err := s.admitIndividualSize(existing, newSize); err != nil {
 		return 0, err
 	}
-	if err := s.ensureProjectQuota(ctx, tx, auth.APIKeyHash, project, newSize, existing); err != nil {
-		return 0, err
+	if admitQuota {
+		if err := s.admitOrdinaryWrite(ctx, tx, auth.APIKeyHash, owner, existing, newSize); err != nil {
+			return 0, err
+		}
 	}
 
 	// Hash the complete generation, never just an APPEND/OVERWRITE request delta.

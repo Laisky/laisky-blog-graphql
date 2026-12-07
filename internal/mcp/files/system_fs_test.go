@@ -43,16 +43,18 @@ func TestSystemFSWriteUsesCanonicalUTF8Encoding(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, nil)
 	systemFS, err := svc.SystemNamespace("pageindex")
 	require.NoError(t, err)
 
-	ctx := context.Background()
-	require.NoError(t, systemFS.Write(ctx, "project", "/pageindex/index.json", []byte(`{"/manual.md":{"doc_id":"doc-1"}}`)))
+	auth := AuthContext{APIKeyHash: "tenant"}
+	ctx := WithPageIndexProject(context.Background(), auth, "project")
+	project := PageIndexStorageProject(auth, "project")
+	require.NoError(t, systemFS.Write(ctx, project, "/pageindex/index.json", []byte(`{"/manual.md":{"doc_id":"doc-1"}}`)))
 
-	content, err := systemFS.Read(ctx, "project", "/pageindex/index.json")
+	content, err := systemFS.Read(ctx, project, "/pageindex/index.json")
 	require.NoError(t, err)
 	require.JSONEq(t, `{"/manual.md":{"doc_id":"doc-1"}}`, string(content))
 }

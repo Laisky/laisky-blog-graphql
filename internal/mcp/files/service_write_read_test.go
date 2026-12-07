@@ -14,7 +14,7 @@ func TestWriteReadFlow(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -45,7 +45,7 @@ func TestDeleteAndListFlow(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -77,7 +77,7 @@ func TestRootDeleteForbidden(t *testing.T) {
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.AllowRootWipe = false
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -104,7 +104,7 @@ func TestFileStatDirectoryUpdatedAt(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	clock := func() time.Time { return time.Date(2026, 2, 11, 1, 2, 3, 0, time.UTC) }
 	credential, err := NewCredentialProtector(settings.Security)
@@ -128,7 +128,7 @@ func TestWriteInvalidOffset(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -146,7 +146,7 @@ func TestProjectQuotaEnforced(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 4
+	settings.MaxTenantBytes = 4
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -161,7 +161,7 @@ func TestReadOffsetBeyondEOF(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -179,7 +179,7 @@ func TestWritePathConflictWithDirectory(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -197,7 +197,7 @@ func TestWritePathConflictWithParentFile(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -215,7 +215,7 @@ func TestReadDirectoryReturnsError(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -233,7 +233,7 @@ func TestListSortedAndLimited(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -258,7 +258,7 @@ func TestTenantIsolation(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	authA := AuthContext{APIKeyHash: "hash-a", APIKey: "key-a", UserIdentity: "user:a"}
@@ -291,7 +291,7 @@ func TestDeleteRootAlwaysForbidden(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -310,7 +310,7 @@ func TestStatRootExistsWhenEmpty(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -327,7 +327,7 @@ func TestStatRootDirectory(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}

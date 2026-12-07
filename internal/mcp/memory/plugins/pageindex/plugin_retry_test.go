@@ -28,7 +28,7 @@ func TestWriteCatalogFailureKeepsRetryableTree(t *testing.T) {
 	require.Error(t, err)
 
 	docID := docIDFromAuth(auth, "project", "/manual.md")
-	tree, treeErr := plugin.store.GetTree(context.Background(), storageProject, docID)
+	tree, treeErr := plugin.store.GetTree(files.WithPageIndexProject(context.Background(), auth, "project"), storageProject, docID)
 	require.NoError(t, treeErr, "the tree remains durable so retry can converge")
 	require.NotEmpty(t, tree.Structure)
 
@@ -37,7 +37,7 @@ func TestWriteCatalogFailureKeepsRetryableTree(t *testing.T) {
 		"# Manual\n\nThe rollback token is ORBIT-17.", "utf-8", 0, files.WriteModeTruncate,
 	)
 	require.NoError(t, err)
-	index, err := plugin.store.GetIndex(context.Background(), storageProject)
+	index, err := plugin.store.GetIndex(files.WithPageIndexProject(context.Background(), auth, "project"), storageProject)
 	require.NoError(t, err)
 	require.Contains(t, index, "/manual.md")
 }
@@ -69,7 +69,7 @@ func TestDeleteCatalogFailureIsRetryable(t *testing.T) {
 	stat, statErr = plugin.Stat(context.Background(), auth, "project", "/manual.md")
 	require.NoError(t, statErr)
 	require.False(t, stat.Exists)
-	index, err := plugin.store.GetIndex(context.Background(), storageProject)
+	index, err := plugin.store.GetIndex(files.WithPageIndexProject(context.Background(), auth, "project"), storageProject)
 	require.NoError(t, err)
 	require.NotContains(t, index, "/manual.md")
 }

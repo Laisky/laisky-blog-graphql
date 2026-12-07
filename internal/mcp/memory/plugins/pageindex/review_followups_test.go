@@ -95,7 +95,7 @@ func (h *pluginHarness) summaryStatus(t *testing.T, auth files.AuthContext, proj
 // entry returns the catalog entry of path.
 func (h *pluginHarness) entry(t *testing.T, auth files.AuthContext, project, path string) IndexEntry {
 	t.Helper()
-	index, err := h.plugin.store.GetIndex(context.Background(), PageIndexStorageProject(auth, project))
+	index, err := h.plugin.store.GetIndex(files.WithPageIndexProject(context.Background(), auth, project), PageIndexStorageProject(auth, project))
 	require.NoError(t, err)
 	entry, ok := index[path]
 	require.True(t, ok)

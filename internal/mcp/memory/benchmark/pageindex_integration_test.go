@@ -51,6 +51,7 @@ func TestPageIndexPersistsAndSearchesThroughRealSystemFS(t *testing.T) {
 	require.NoError(t, err)
 	store := pageindexplugin.NewSysStore(systemFS)
 	storageProject := pageindexplugin.PageIndexStorageProject(auth, project)
+	ctx = files.WithPageIndexProject(ctx, auth, project)
 	index, err := store.GetIndex(ctx, storageProject)
 	require.NoError(t, err)
 	require.Contains(t, index, documentPath, "PageIndex must persist the user-path catalog through the production SystemFS implementation")

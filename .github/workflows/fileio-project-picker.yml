@@ -68,10 +68,15 @@ jobs:
           go-version: '1.27.4'
       - name: Namespace SQL guard
         run: bash .scripts/check_system_owner.sh
-      - name: FileIO and auth behavior tests with race detector
-        run: go test -race -cover ./internal/mcp/files ./internal/mcp/auth
-      - name: PostgreSQL memory replay tests with race detector
-        run: go test -race -cover ./internal/mcp/memory
-      - name: FileIO, auth and memory vet
+      - name: Initialize shared PostgreSQL extension before parallel tests
+        env:
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: >-
+          docker exec "$POSTGRES_CONTAINER_ID" psql -X -v ON_ERROR_STOP=1
+          -U fileio_test -d fileio_test
+          -c 'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;'
+      - name: FileIO, memory and auth behavior tests with race detector
+        run: go test -race -cover ./internal/mcp/files ./internal/mcp/auth ./internal/mcp/memory ./internal/mcp
+      - name: FileIO, memory and auth vet
         if: ${{ !cancelled() }}
-        run: go vet ./internal/mcp/files ./internal/mcp/auth ./internal/mcp/memory
+        run: go vet ./internal/mcp/files ./internal/mcp/auth ./internal/mcp/memory ./internal/mcp

@@ -147,7 +147,8 @@ func (p *Plugin) runRefresh(ctx context.Context, job refreshJob) {
 	if !p.indexer.gate.spend.hasBudget(pageIndexTenant(job.auth)) {
 		return
 	}
-	index, err := p.store.GetIndex(ctx, PageIndexStorageProject(job.auth, job.project))
+	ctx, storageProject := scopedStorageProject(ctx, job.auth, job.project)
+	index, err := p.store.GetIndex(ctx, storageProject)
 	if err != nil {
 		return
 	}

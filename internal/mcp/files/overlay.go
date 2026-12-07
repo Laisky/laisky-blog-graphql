@@ -319,6 +319,19 @@ func (s *Service) layerHasDescendants(ctx context.Context, q sqlQueryer, apiKeyH
 // runUserMutation resolves namespace and preconditions only after one tenant
 // lock is held. Overlay applicability depends on request scope, not a DB probe.
 func (s *Service) runUserMutation(ctx context.Context, apiKeyHash, project string, fn func(tx *sql.Tx, overlay bool) error) error {
+	if systemOwnerFromContext(ctx) == PageIndexSystemOwner && apiKeyHash == pageIndexStorageIdentity {
+		if scope, ok := ctx.Value(pageIndexScopeKey{}).(pageIndexScope); ok {
+			if _, err := scopedPageIndex(ctx, project); err != nil {
+				return errors.WithStack(err)
+			}
+			return s.withTenantLock(ctx, scope.tenant, func(tx *sql.Tx) error {
+				if err := s.associatePageIndexProject(ctx, tx, scope); err != nil {
+					return errors.WithStack(err)
+				}
+				return fn(tx, false)
+			})
+		}
+	}
 	return s.withTenantLock(ctx, apiKeyHash, func(tx *sql.Tx) error {
 		return fn(tx, overlayApplies(ctx, project))
 	})

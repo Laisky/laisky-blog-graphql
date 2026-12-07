@@ -16,7 +16,6 @@ type renameSourceFile struct {
 	ID           uint64
 	Project      string
 	Path         string
-	Size         int64
 	SkipRAGIndex bool
 	ContentHash  string
 }
@@ -233,7 +232,7 @@ func (s *Service) planRenameMoveTx(ctx context.Context, tx *sql.Tx, apiKeyHash s
 }
 
 // applyRenameMoveTx applies one planned move: it releases the overwritten
-// destination file, enforces the target quota of a cross-project move and
+// destination file and
 // remaps the rows, their history and their index jobs. It returns how many
 // files moved.
 func (s *Service) applyRenameMoveTx(ctx context.Context, tx *sql.Tx, auth AuthContext, move renameMove) (int, error) {
@@ -244,13 +243,8 @@ func (s *Service) applyRenameMoveTx(ctx context.Context, tx *sql.Tx, auth AuthCo
 	if err := s.softDeletePathsTx(ctx, tx, auth, move.req.TargetProject, move.overwritten, now, false); err != nil {
 		return 0, err
 	}
-	if move.req.crossProject() {
-		// Overwritten destinations are already released, so the quota sees the
-		// target project exactly as it will be after the move commits.
-		if err := s.ensureProjectQuota(ctx, tx, auth.APIKeyHash, move.req.TargetProject, renameSourceBytes(move.sources), nil); err != nil {
-			return 0, err
-		}
-	}
+	// Moving an active physical file between projects does not consume more
+	// of the tenant allocation. Overwriting a destination only reduces it.
 	if err := s.applyRenameMappingsTx(ctx, tx, auth, move.req, owner, move.mappings, now); err != nil {
 		return 0, err
 	}
@@ -324,15 +318,6 @@ func ValidateTargetProject(project string) error {
 	return err
 }
 
-// renameSourceBytes returns the total stored size of the selected sources.
-func renameSourceBytes(sources []renameSourceFile) int64 {
-	var total int64
-	for _, source := range sources {
-		total += source.Size
-	}
-	return total
-}
-
 // checkRenamePreconditionsTx checks both names before any lifecycle side effect.
 // The source and a same-project destination are checked against the files the
 // project shows; a cross-project destination against the physical target row.
@@ -379,7 +364,7 @@ func (s *Service) resolveRenameSources(ctx context.Context, tx *sql.Tx, apiKeyHa
 	file, err := s.resolveActiveFile(ctx, tx, apiKeyHash, project, fromPath, overlay)
 	if err == nil {
 		return []renameSourceFile{{
-			ID: file.ID, Project: file.Project, Path: file.Path, Size: file.Size, SkipRAGIndex: file.SkipRAGIndex, ContentHash: file.ContentHash,
+			ID: file.ID, Project: file.Project, Path: file.Path, SkipRAGIndex: file.SkipRAGIndex, ContentHash: file.ContentHash,
 		}}, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -396,7 +381,7 @@ func (s *Service) resolveRenameSources(ctx context.Context, tx *sql.Tx, apiKeyHa
 	sources := make([]renameSourceFile, 0, len(visible))
 	for _, row := range visible {
 		sources = append(sources, renameSourceFile{
-			ID: row.ID, Project: row.Project, Path: row.Path, Size: row.Size, SkipRAGIndex: row.SkipRAGIndex, ContentHash: row.ContentHash,
+			ID: row.ID, Project: row.Project, Path: row.Path, SkipRAGIndex: row.SkipRAGIndex, ContentHash: row.ContentHash,
 		})
 	}
 	return sources, true, nil

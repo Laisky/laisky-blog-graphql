@@ -19,6 +19,7 @@ type ServerOption func(*sharedServerServices)
 
 type sharedServerServices struct {
 	history       files.HistoryReader
+	atomicFile    tools.AtomicFileService
 	holds         *userrequests.HoldManager
 	authenticator *mcpauth.Authenticator
 	bodyBudget    RequestBodyBudget
@@ -59,4 +60,19 @@ func (s *Server) registerFileHistoryTools(server *srv.MCPServer, writer mcpplugi
 		})
 	}
 	return nil
+}
+
+// WithAtomicFileService registers native batches when both PostgreSQL and regular
+// FileIO exposure are enabled.
+func WithAtomicFileService(service tools.AtomicFileService) ServerOption {
+	return func(shared *sharedServerServices) { shared.atomicFile = service }
+}
+
+func (s *Server) registerAtomicFileTools(server *srv.MCPServer, service tools.AtomicFileService) {
+	for _, tool := range tools.NewFileAtomicTools(service) {
+		definition := tool.Definition()
+		s.registerTool(server, definition, func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+			return s.executeToolHandler(ctx, req, definition.Name, 0, "atomic FileIO is unavailable", tool.Handle)
+		})
+	}
 }

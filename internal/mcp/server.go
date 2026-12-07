@@ -391,6 +391,7 @@ func NewServer(
 		}
 		s.fileSearch = fileSearchTool
 		s.registerTool(mcpServer, fileSearchTool.Definition(), s.handleFileSearch)
+		s.registerAtomicFileTools(mcpServer, shared.atomicFile)
 		if err := s.registerFileHistoryTools(mcpServer, fileService, shared.history); err != nil {
 			return nil, err
 		}

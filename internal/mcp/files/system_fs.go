@@ -13,7 +13,8 @@ import (
 
 // SystemFS is a restricted FS handle bound to a single non-empty system_owner.
 // It is constructed via Service.SystemNamespace(owner). It is never registered
-// in the plugin manager and never reachable from MCP tools.
+// in the plugin manager and never reachable from MCP tools. PageIndex requires
+// WithPageIndexProject on every operation.
 type SystemFS interface {
 	Read(ctx context.Context, project, path string) ([]byte, error)
 	Write(ctx context.Context, project, path string, content []byte) error
@@ -43,13 +44,29 @@ func (s *Service) SystemNamespace(owner string) (SystemFS, error) {
 
 // systemAuth returns a synthetic AuthContext keyed by the system owner. The
 // "system:<owner>" prefix means SQL bucketing is deterministic per owner and
-// never mingles with any tenant's apikey_hash.
+// never mingles with any tenant's apikey_hash. PageIndex accounts for those
+// rows by the independently verified tenant, without changing this stored key.
 func (s *systemFS) systemAuth() AuthContext {
 	return AuthContext{APIKeyHash: "system:" + s.owner}
 }
 
+// authorize checks the server-derived project scope before accessing PageIndex.
+func (s *systemFS) authorize(ctx context.Context, project string) error {
+	if s.owner != PageIndexSystemOwner {
+		return nil
+	}
+	scope, err := scopedPageIndex(ctx, project)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return s.svc.claimLegacyPageIndexProject(ctx, scope)
+}
+
 // Read returns file content from the system namespace.
 func (s *systemFS) Read(ctx context.Context, project, path string) ([]byte, error) {
+	if err := s.authorize(ctx, project); err != nil {
+		return nil, errors.WithStack(err)
+	}
 	ctx = contextWithSystemOwner(ctx, s.owner)
 	res, err := s.svc.Read(ctx, s.systemAuth(), project, path, 0, -1)
 	if err != nil {
@@ -61,6 +78,9 @@ func (s *systemFS) Read(ctx context.Context, project, path string) ([]byte, erro
 // Write replaces the content at path within the system namespace. Mode is
 // always TRUNCATE — system data is JSON keyed lookups, not partial offsets.
 func (s *systemFS) Write(ctx context.Context, project, path string, content []byte) error {
+	if err := s.authorize(ctx, project); err != nil {
+		return errors.WithStack(err)
+	}
 	ctx = contextWithSystemOwner(ctx, s.owner)
 	if _, err := s.svc.WriteWith(ctx, s.systemAuth(), project, path, string(content), encodingUTF8, 0, WriteModeTruncate, WriteOpts{SystemOwner: s.owner}); err != nil {
 		return errors.WithStack(err)
@@ -71,6 +91,9 @@ func (s *systemFS) Write(ctx context.Context, project, path string, content []by
 // Delete removes a system-namespace file. Recursive deletion is intentionally
 // disallowed; system callers either Write a new key or Delete one path at a time.
 func (s *systemFS) Delete(ctx context.Context, project, path string) error {
+	if err := s.authorize(ctx, project); err != nil {
+		return errors.WithStack(err)
+	}
 	ctx = contextWithSystemOwner(ctx, s.owner)
 	if _, err := s.svc.Delete(ctx, s.systemAuth(), project, path, false); err != nil {
 		return errors.WithStack(err)
@@ -81,6 +104,9 @@ func (s *systemFS) Delete(ctx context.Context, project, path string) error {
 // List returns paths beneath prefix in the system namespace. Only paths are
 // returned: system data is keyed lookups, callers do not need entry metadata.
 func (s *systemFS) List(ctx context.Context, project, prefix string) ([]string, error) {
+	if err := s.authorize(ctx, project); err != nil {
+		return nil, errors.WithStack(err)
+	}
 	ctx = contextWithSystemOwner(ctx, s.owner)
 	res, err := s.svc.List(ctx, s.systemAuth(), project, prefix, 8, 1000)
 	if err != nil {

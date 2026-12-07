@@ -14,7 +14,7 @@ func versionsTestSettings() Settings {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 10_000
+	settings.MaxTenantBytes = 10_000
 	return settings
 }
 

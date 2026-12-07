@@ -11,12 +11,12 @@ import (
 
 // newCrossProjectTestService builds a SQLite service with the default advisory
 // lock provider, which supports multi-project mutations.
-func newCrossProjectTestService(t *testing.T, maxProjectBytes int64) *Service {
+func newCrossProjectTestService(t *testing.T, maxTenantBytes int64) *Service {
 	t.Helper()
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = maxProjectBytes
+	settings.MaxTenantBytes = maxTenantBytes
 	return newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 }
 
@@ -205,25 +205,22 @@ func TestCrossProjectRenameIsTenantScoped(t *testing.T) {
 	requireCrossProjectMissing(t, svc, other, "alpha", "/a.txt")
 }
 
-// TestCrossProjectRenameEnforcesTargetQuota verifies that moved bytes count
-// against the target project, after any overwritten destination is released.
-func TestCrossProjectRenameEnforcesTargetQuota(t *testing.T) {
-	svc := newCrossProjectTestService(t, 20)
+// TestCrossProjectRenameDoesNotReserveQuotaTwice verifies that a move
+// preserves tenant-wide usage even when a legacy tenant is already over quota.
+func TestCrossProjectRenameDoesNotReserveQuotaTwice(t *testing.T) {
+	svc := newCrossProjectTestService(t, 22)
 	auth := crossProjectTestAuth()
 	ctx := context.Background()
 
 	mustCrossProjectWrite(t, svc, auth, "alpha", "/big.txt", "0123456789")
 	mustCrossProjectWrite(t, svc, auth, "beta", "/full.txt", "0123456789AB")
+	svc.settings.MaxTenantBytes = 20
 
-	_, err := svc.Rename(ctx, auth, RenameRequest{Project: "alpha", FromPath: "/big.txt", TargetProject: "beta", ToPath: "/big.txt"})
-	require.True(t, IsCode(err, ErrCodeQuotaExceeded), "%v", err)
-	requireCrossProjectContent(t, svc, auth, "alpha", "/big.txt", "0123456789")
-	requireCrossProjectMissing(t, svc, auth, "beta", "/big.txt")
-
-	result, err := svc.Rename(ctx, auth, RenameRequest{Project: "alpha", FromPath: "/big.txt", TargetProject: "beta", ToPath: "/full.txt", Overwrite: true})
-	require.NoError(t, err, "replacing the large destination frees enough room")
+	result, err := svc.Rename(ctx, auth, RenameRequest{Project: "alpha", FromPath: "/big.txt", TargetProject: "beta", ToPath: "/big.txt"})
+	require.NoError(t, err)
 	require.Equal(t, 1, result.MovedCount)
-	requireCrossProjectContent(t, svc, auth, "beta", "/full.txt", "0123456789")
+	requireCrossProjectMissing(t, svc, auth, "alpha", "/big.txt")
+	requireCrossProjectContent(t, svc, auth, "beta", "/big.txt", "0123456789")
 }
 
 // TestCrossProjectRenameValidatesTargetProject verifies that an invalid target

@@ -15,7 +15,7 @@ import (
 // fileSchemaVersion is a durable checkpoint, not a process-local cache. Add a
 // new numbered step when changing the schema; never repurpose a recorded step.
 // Step 1 is the file baseline; step 2 adds the credential envelope kv table.
-const fileSchemaVersion int64 = 3
+const fileSchemaVersion int64 = 4
 
 const fileMigrationVersionQuery = `SELECT version FROM mcp_file_schema_migrations ORDER BY version DESC LIMIT 1`
 
@@ -42,9 +42,15 @@ func RunMigrations(ctx context.Context, db *sql.DB, logger logSDK.Logger) error 
 	if err != nil {
 		return errors.Wrap(err, "detect database dialect")
 	}
-	return runFileMigrations(ctx, db, isPostgres, func(tx *sql.Tx, from int64) error {
+	if err := runFileMigrations(ctx, db, isPostgres, func(tx *sql.Tx, from int64) error {
 		return migrateFileSchema(ctx, tx, logger, isPostgres, from)
-	})
+	}); err != nil {
+		return err
+	}
+	if isPostgres {
+		return migrateAtomicFileIO(ctx, db)
+	}
+	return nil
 }
 
 // runFileMigrations checks before locking and rechecks after acquiring the

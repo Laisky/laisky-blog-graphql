@@ -63,25 +63,6 @@ func parentPaths(path string) []string {
 	return parents
 }
 
-// ensureProjectQuota enforces project storage limits.
-func (s *Service) ensureProjectQuota(ctx context.Context, tx *sql.Tx, apiKeyHash, project string, newSize int64, existing *File) error {
-	owner := systemOwnerFromContext(ctx)
-	var total int64
-	if err := tx.QueryRowContext(ctx,
-		rebindSQL(`SELECT COALESCE(SUM(size), 0) FROM mcp_files WHERE apikey_hash = ? AND project = ? AND deleted = FALSE AND system_owner = ?`, s.isPostgres),
-		apiKeyHash, project, owner,
-	).Scan(&total); err != nil {
-		return errors.Wrap(err, "sum project size")
-	}
-	if existing != nil {
-		total -= existing.Size
-	}
-	if total+newSize > s.settings.MaxProjectBytes {
-		return NewError(ErrCodeQuotaExceeded, "project storage quota exceeded", false)
-	}
-	return nil
-}
-
 // insertIndexJobTx inserts one index queue job in the current transaction.
 func (s *Service) insertIndexJobTx(ctx context.Context, tx *sql.Tx, job FileIndexJob) error {
 	owner := systemOwnerFromContext(ctx)

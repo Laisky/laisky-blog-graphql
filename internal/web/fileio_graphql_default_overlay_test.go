@@ -54,7 +54,7 @@ func newOverlayStack(t *testing.T) *overlayStack {
 	t.Helper()
 	settings := files.LoadSettingsFromConfig()
 	settings.Search.Enabled = true
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 	settings.Index.BatchSize = 100
 	settings.Index.ChunkBytes = 64
 	settings.Security.EncryptionKEKs = map[uint16]string{1: base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))}

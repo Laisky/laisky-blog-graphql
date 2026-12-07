@@ -267,7 +267,7 @@ func TestTenantBudgetHoldsAcrossRepeatedWrites(t *testing.T) {
 	require.Less(t, afterSix, 6*200, "repeated writes must not each spend a fresh allowance")
 	require.Equal(t, afterSix, afterTwelve, "an exhausted tenant must not reach the upstream model again")
 
-	tree, err := plugin.store.GetTree(ctx, PageIndexStorageProject(tenantA, "project"), docIDFromAuth(tenantA, "project", "/doc-11.md"))
+	tree, err := plugin.store.GetTree(files.WithPageIndexProject(ctx, tenantA, "project"), PageIndexStorageProject(tenantA, "project"), docIDFromAuth(tenantA, "project", "/doc-11.md"))
 	require.NoError(t, err, "the tree is still built and stored when the budget is exhausted")
 	WalkNodes(tree.Structure, func(n *Node) { require.NotEmpty(t, n.Summary) })
 
@@ -396,7 +396,7 @@ func TestWriteBoundsIndexingByTimeoutIndex(t *testing.T) {
 	require.NoError(t, err, "an indexing timeout degrades summaries instead of failing the write")
 	require.Less(t, time.Since(start), 3*time.Second, "indexing must stop at indexer.timeout_index")
 	require.Equal(t, 1, llm.Calls())
-	tree, err := plugin.store.GetTree(ctx, PageIndexStorageProject(auth, "project"), docIDFromAuth(auth, "project", "/stalled.md"))
+	tree, err := plugin.store.GetTree(files.WithPageIndexProject(ctx, auth, "project"), PageIndexStorageProject(auth, "project"), docIDFromAuth(auth, "project", "/stalled.md"))
 	require.NoError(t, err, "the tree is still stored when the deadline passes during summarization")
 	require.Equal(t, "Stalled The upstream never answers.", tree.Structure[0].Summary)
 	read, err := plugin.Read(ctx, auth, "project", "/stalled.md", 0, -1)

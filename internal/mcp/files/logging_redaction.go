@@ -14,6 +14,8 @@ var FileToolNames = map[string]struct{}{
 	"file_list_versions":   {},
 	"file_read_version":    {},
 	"file_restore_version": {},
+	"file_commit_atomic":   {},
+	"file_snapshot_atomic": {},
 }
 
 // RedactToolArguments removes sensitive payloads from tool arguments.
@@ -25,6 +27,12 @@ func RedactToolArguments(toolName string, args map[string]any) map[string]any {
 		return args
 	}
 	cloned := cloneMap(args)
+	if toolName == "file_commit_atomic" {
+		// Nested operations include file data. Do not log any part of the payload.
+		delete(cloned, "operations")
+		delete(cloned, "revision")
+		delete(cloned, "request_id")
+	}
 	if value, ok := cloned["content"]; ok {
 		cloned["content"] = summarizeRedaction(value)
 	}
@@ -40,6 +48,10 @@ func RedactToolResult(toolName string, result map[string]any) map[string]any {
 		return result
 	}
 	cloned := cloneMap(result)
+	if toolName == "file_snapshot_atomic" {
+		delete(cloned, "files")
+		delete(cloned, "revision")
+	}
 	if value, ok := cloned["content"]; ok {
 		cloned["content"] = summarizeRedaction(value)
 	}

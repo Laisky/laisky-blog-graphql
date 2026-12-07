@@ -16,7 +16,7 @@ func versionsConcurrentSettings() Settings {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 	return settings
 }
 

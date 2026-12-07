@@ -37,12 +37,20 @@ func migrateFileSchema(ctx context.Context, db *sql.Tx, logger logSDK.Logger, is
 	// Step 3: the opaque credential reference is new even on databases that
 	// already have the envelope table. Existing outbox rows remain usable
 	// with an empty reference; their legacy TTL envelopes are never guessed.
-	if isPostgres {
-		_, err := db.ExecContext(ctx, `ALTER TABLE mcp_file_index_jobs ADD COLUMN IF NOT EXISTS credential_id VARCHAR(64) NOT NULL DEFAULT ''`)
-		return errors.Wrap(err, "add index job credential ID")
+	if from < 3 {
+		if isPostgres {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE mcp_file_index_jobs ADD COLUMN IF NOT EXISTS credential_id VARCHAR(64) NOT NULL DEFAULT ''`); err != nil {
+				return errors.Wrap(err, "add index job credential ID")
+			}
+		} else if err := applyAddColumnIfMissing(ctx, db, tableMcpFileIndexJobs, "credential_id",
+			`ALTER TABLE mcp_file_index_jobs ADD COLUMN credential_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return errors.WithStack(err)
+		}
 	}
-	return applyAddColumnIfMissing(ctx, db, tableMcpFileIndexJobs, "credential_id",
-		`ALTER TABLE mcp_file_index_jobs ADD COLUMN credential_id TEXT NOT NULL DEFAULT ''`)
+	if from < 4 {
+		return migratePageIndexTenants(ctx, db, isPostgres)
+	}
+	return nil
 }
 
 // migrateFileBaseline applies schema step 1: the file tables, their indexes and

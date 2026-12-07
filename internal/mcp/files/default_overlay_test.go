@@ -30,7 +30,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	settings.Search.Enabled = true
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
 	settings.Index.BatchSize = 50
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 	svc := newTestService(t, settings, testEmbedder{vector: pgvector.NewVector([]float32{1, 0})})
 	return &overlayFixture{
 		t: t, ctx: context.Background(), svc: svc,

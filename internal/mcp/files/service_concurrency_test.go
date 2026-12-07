@@ -99,7 +99,7 @@ func TestConcurrentAppendsPreserveAllWrites(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 
 	svc := newConcurrentTestService(t, settings, &keyedMutexLockProvider{})
 	auth := AuthContext{APIKeyHash: "hash", APIKey: "key", UserIdentity: "user:test"}
@@ -140,7 +140,7 @@ func TestConcurrentTenantWritesRemainIsolated(t *testing.T) {
 	settings := LoadSettingsFromConfig()
 	settings.Search.Enabled = false
 	settings.Security.EncryptionKEKs = map[uint16]string{1: testEncryptionKey()}
-	settings.MaxProjectBytes = 1_000_000
+	settings.MaxTenantBytes = 1_000_000
 
 	svc := newConcurrentTestService(t, settings, &globalMutexLockProvider{})
 	authA := AuthContext{APIKeyHash: "hash-a", APIKey: "key-a", UserIdentity: "user:a"}

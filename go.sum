@@ -95,8 +95,8 @@ github.com/Laisky/go-utils/v3 v3.5.0 h1:CsPA/mcIHqBnA6I8rF/zDn9iRDE6BFQePrC7c36e
 github.com/Laisky/go-utils/v3 v3.5.0/go.mod h1:UY8fpnM/YqroAC3cxF2rwaehfX4vQktz9MJYrTxU9kg=
 github.com/Laisky/go-utils/v5 v5.2.1 h1:unaHHc99aACYrYEQnRTqamqT/Eq7/YZMzme6KYYTQhk=
 github.com/Laisky/go-utils/v5 v5.2.1/go.mod h1:Zs66B4NyyHHX+C13YFZLQrIFBA4eyvoWLqnu/C3/L5s=
-github.com/Laisky/go-utils/v6 v6.4.1-0.20261112034742-9b36a8beaf16 h1:lp+6YwE8asxh2GqMkKsP5w94KVxzHy05MfAZllGbxx4=
-github.com/Laisky/go-utils/v6 v6.4.1-0.20261112034742-9b36a8beaf16/go.mod h1:vLvMjPljlwj2GPBNx6wsc5CEl0vTcmQhwW2QCD1g12E=
+github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141605-51efb497ce7c h1:oJJID2wqKmFw5RQ7o7T8Nb/CNlThqdpmkdRCeUY2M+U=
+github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141605-51efb497ce7c/go.mod h1:8UmvQH9RvWEmXANBZ2trgMZPDsKnh5yaYtVSdScj2Vc=
 github.com/Laisky/golang-fifo v1.0.1-0.20240403092208-1d90c6c33e11 h1:floHhmC3CTMGzxG0pagDMNLIWchPpbJocYKL5DtphGg=
 github.com/Laisky/golang-fifo v1.0.1-0.20240403092208-1d90c6c33e11/go.mod h1:j90tUqwBaEncIzpAd6ZGPZHWjclgAyMY8fdOqsewitE=
 github.com/Laisky/graphql v1.0.6 h1:NEULGxfxo+wbsW2OmqBXOMNUGgqo8uFjWNabwuNK10g=

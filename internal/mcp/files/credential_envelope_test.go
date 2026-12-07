@@ -487,6 +487,10 @@ func TestCredentialEnvelopeMigrationUpgradesV1AndV2(t *testing.T) {
 				t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 					c := newCredentialFixture(t, backend, nil)
 					db := c.db[0]
+					const installedVersion = "SELECT MAX(version) FROM mcp_file_schema_migrations"
+					var currentVersion int64
+					require.NoError(t, db.QueryRowContext(c.ctx, installedVersion).Scan(&currentVersion))
+					require.GreaterOrEqual(t, currentVersion, int64(3))
 					svc := c.service(t, 0, nil)
 					_, err := svc.Write(c.ctx, c.auth, "race", "/legacy.md", "old queued file", "utf-8", 0, files.WriteModeTruncate)
 					require.NoError(t, err)
@@ -517,8 +521,8 @@ func TestCredentialEnvelopeMigrationUpgradesV1AndV2(t *testing.T) {
 					require.Zero(t, legacyEmbeddings)
 
 					var installed int64
-					require.NoError(t, db.QueryRowContext(c.ctx, "SELECT MAX(version) FROM mcp_file_schema_migrations").Scan(&installed))
-					require.EqualValues(t, 3, installed)
+					require.NoError(t, db.QueryRowContext(c.ctx, installedVersion).Scan(&installed))
+					require.Equal(t, currentVersion, installed)
 					indexQuery := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'mcp_files_system_owner_idx'"
 					if c.postgres {
 						indexQuery = "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'mcp_files_system_owner_idx'"
