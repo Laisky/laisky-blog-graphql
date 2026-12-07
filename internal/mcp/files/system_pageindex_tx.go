@@ -28,7 +28,7 @@ type pageIndexTx struct {
 	ctx                     context.Context
 	tx                      *sql.Tx
 	svc                     *Service
-	auth                    AuthContext
+	auth, systemAuth        AuthContext
 	project, storageProject string
 	wrote                   bool
 }
@@ -53,7 +53,7 @@ func (s *systemFS) UpdatePageIndex(ctx context.Context, userFS *Service, auth Au
 		if err != nil {
 			return errors.WithStack(err)
 		}
-		page := &pageIndexTx{ctx: ctx, tx: tx, svc: s.svc, auth: auth, project: project, storageProject: storageProject}
+		page := &pageIndexTx{ctx: ctx, tx: tx, svc: s.svc, auth: auth, systemAuth: s.systemAuth(), project: project, storageProject: storageProject}
 		if err := fn(page); err != nil {
 			return errors.WithStack(err)
 		}
@@ -94,7 +94,7 @@ func (p *pageIndexTx) Write(path string, body []byte) error {
 	if err := ValidatePayloadSize(size, p.svc.settings.MaxPayloadBytes); err != nil {
 		return errors.WithStack(err)
 	}
-	_, err := p.svc.applyWriteTx(p.ctx, p.tx, AuthContext{APIKeyHash: pageIndexStorageIdentity}, p.storageProject,
+	_, err := p.svc.applyWriteTx(p.ctx, p.tx, p.systemAuth, p.storageProject,
 		path, body, WriteModeTruncate, 0, size, WriteOpts{SystemOwner: PageIndexSystemOwner}, false)
 	if err != nil {
 		return errors.Wrap(err, "write PageIndex system file")
@@ -112,7 +112,7 @@ func (p *pageIndexTx) Delete(paths []string) error {
 	}
 	now := p.svc.clock()
 	for chunk := range slices.Chunk(paths, 256) {
-		if err := p.svc.softDeletePathsTx(p.ctx, p.tx, AuthContext{APIKeyHash: pageIndexStorageIdentity}, p.storageProject, chunk, now, false); err != nil {
+		if err := p.svc.softDeletePathsTx(p.ctx, p.tx, p.systemAuth, p.storageProject, chunk, now, false); err != nil {
 			return errors.Wrap(err, "delete PageIndex system files")
 		}
 	}
