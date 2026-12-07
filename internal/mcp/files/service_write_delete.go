@@ -108,8 +108,8 @@ func (s *Service) writeWithinTx(
 	return s.applyWriteTx(ctx, tx, auth, project, path, content, mode, offset, bytesWritten, opts, true)
 }
 
-// applyWriteTx accepts deferred project admission only from CommitAtomic,
-// which enforces the authoritative net tenant usage before commit.
+// applyWriteTx can defer quota admission to a transaction that verifies net
+// tenant usage before commit. Individual file-size checks always apply.
 func (s *Service) applyWriteTx( //nolint:gocognit // write involves multiple validation and upsert steps
 	ctx context.Context,
 	tx *sql.Tx,
@@ -120,7 +120,7 @@ func (s *Service) applyWriteTx( //nolint:gocognit // write involves multiple val
 	offset int64,
 	bytesWritten int64,
 	opts WriteOpts,
-	admitProject bool,
+	admitQuota bool,
 ) (int64, error) {
 	owner := systemOwnerFromContext(ctx)
 	if opts.SystemOwner != "" {
@@ -166,7 +166,7 @@ func (s *Service) applyWriteTx( //nolint:gocognit // write involves multiple val
 	if err := s.admitIndividualSize(existing, newSize); err != nil {
 		return 0, err
 	}
-	if admitProject {
+	if admitQuota {
 		if err := s.admitOrdinaryWrite(ctx, tx, auth.APIKeyHash, owner, existing, newSize); err != nil {
 			return 0, err
 		}

@@ -56,6 +56,11 @@ func New(deps PluginDeps) (*Plugin, error) {
 	if deps.SystemFS == nil {
 		return nil, errors.New("systemFS is nil")
 	}
+	// PostgreSQL must never silently fall back to separate writes. The
+	// plain SystemFS path remains for historical non-database test doubles.
+	if _, ok := deps.SystemFS.(files.PageIndexTransactionalFS); deps.UserFS.SupportsAtomic() && !ok {
+		return nil, errors.New("PostgreSQL PageIndex requires transactional systemFS")
+	}
 	p := &Plugin{
 		userFS: deps.UserFS,
 		sysFS:  deps.SystemFS,
@@ -242,6 +247,9 @@ func (p *Plugin) indexAndPublish(ctx context.Context, auth files.AuthContext, pr
 	}
 	p.markRefresh(&entry, tree.Degraded, refreshes)
 	summary := pageIndexSummaryInput(desc, source, sourceHash, tree.Degraded)
+	if sys, ok := p.sysFS.(files.PageIndexTransactionalFS); ok {
+		return errors.Wrap(p.publishPageIndex(ctx, sys, auth, project, path, tree, entry, summary), "persist pageindex document")
+	}
 
 	// Publish the user-row summary first, guarded by the content hash. A false result
 	// means a newer generation is already active, so this stale writer must not
@@ -296,9 +304,12 @@ func (p *Plugin) publishUserRowSummary(ctx context.Context, auth files.AuthConte
 	return published, nil
 }
 
-// Delete removes matching PageIndex trees and catalog entries before deleting
-// user files, so failures remain fail-closed and the same request can be retried.
+// Delete removes matching user files and PageIndex data together on a
+// transactional SystemFS. Other implementations clean the index first.
 func (p *Plugin) Delete(ctx context.Context, auth files.AuthContext, project, path string, recursive bool) (files.DeleteResult, error) {
+	if sys, ok := p.sysFS.(files.PageIndexTransactionalFS); ok {
+		return p.deletePageIndex(ctx, sys, auth, project, path, recursive)
+	}
 	ctx, storageProject := scopedStorageProject(ctx, auth, project)
 	entries, err := p.indexEntriesForPath(ctx, storageProject, path, recursive)
 	if err != nil {

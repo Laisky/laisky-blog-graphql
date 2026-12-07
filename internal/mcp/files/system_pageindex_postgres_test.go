@@ -167,3 +167,76 @@ func TestPageIndexPostgresPreservesLegacyCatalogs(t *testing.T) {
 	require.NoError(t, sys.Delete(ctx, orphan, tree))
 	require.Equal(t, 2, counts(), "empty projects keep no quota mapping")
 }
+
+// TestPageIndexPostgresAtomicFileQuota checks the real net file-count admission
+// with four slots, including a first publication that must not spend its first slot.
+func TestPageIndexPostgresAtomicFileQuota(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	f.svc.pageIndexLimit = tenantUsage{bytes: 1000, files: 4}
+	raw, err := f.svc.SystemNamespace(PageIndexSystemOwner)
+	require.NoError(t, err)
+	sys, ok := raw.(PageIndexTransactionalFS)
+	require.True(t, ok)
+	paths := []string{"/tree.json", "/index.json", "/_meta.json"}
+	put := func(project string) error {
+		return sys.UpdatePageIndex(f.ctx, f.svc, f.auth, project, func(tx PageIndexTx) error {
+			for _, path := range paths {
+				if err := tx.Write(path, []byte("{}")); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	require.NoError(t, put("first"))
+	require.True(t, IsCode(put("second"), ErrCodeQuotaExceeded))
+	project := PageIndexStorageProject(f.auth, "second")
+	scoped := WithPageIndexProject(f.ctx, f.auth, "second")
+	active, err := raw.List(scoped, project, "")
+	require.NoError(t, err)
+	require.Empty(t, active)
+	usage, err := f.svc.readPageIndexTenantUsage(f.ctx, f.svc.db, f.auth.APIKeyHash)
+	require.NoError(t, err)
+	require.Equal(t, tenantUsage{bytes: 6, files: 3}, usage)
+	require.NoError(t, raw.Write(scoped, project, "/fixture.json", []byte("{}")))
+	f.svc.pageIndexLimit.bytes = 8
+	require.NoError(t, sys.UpdatePageIndex(f.ctx, f.svc, f.auth, "second", func(tx PageIndexTx) error {
+		// Tenants at quota may replace a slot; final, not intermediate, usage governs.
+		if err := tx.Write("/replacement.json", []byte("{}")); err != nil {
+			return err
+		}
+		return tx.Delete([]string{"/fixture.json"})
+	}))
+	usage, err = f.svc.readPageIndexTenantUsage(f.ctx, f.svc.db, f.auth.APIKeyHash)
+	require.NoError(t, err)
+	require.Equal(t, tenantUsage{bytes: 8, files: 4}, usage)
+}
+
+// TestPageIndexPostgresCancelledTransaction verifies cancellation after the
+// staged writes still rolls back files, version rows and project association.
+func TestPageIndexPostgresCancelledTransaction(t *testing.T) {
+	f := newPostgresOverlayFixture(t)
+	raw, err := f.svc.SystemNamespace(PageIndexSystemOwner)
+	require.NoError(t, err)
+	sys, ok := raw.(PageIndexTransactionalFS)
+	require.True(t, ok)
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	err = sys.UpdatePageIndex(ctx, f.svc, f.auth, "cancel", func(tx PageIndexTx) error {
+		if err := tx.Write("/tree.json", []byte("{}")); err != nil {
+			return err
+		}
+		if err := tx.Write("/index.json", []byte("{}")); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	require.Error(t, err)
+	var projects int
+	require.NoError(t, f.svc.db.QueryRowContext(f.ctx, "SELECT count(*) FROM mcp_pageindex_tenants WHERE tenant = $1", f.auth.APIKeyHash).Scan(&projects))
+	require.Zero(t, projects)
+	usage, err := f.svc.readPageIndexTenantUsage(f.ctx, f.svc.db, f.auth.APIKeyHash)
+	require.NoError(t, err)
+	require.Equal(t, tenantUsage{}, usage)
+}

@@ -117,24 +117,7 @@ func (s *SysStore) putIndexLocked(ctx context.Context, project string, ix Index)
 
 // getIndexLocked mirrors GetIndex but assumes s.mu is held by the caller.
 func (s *SysStore) getIndexLocked(ctx context.Context, project string) (Index, error) {
-	body, err := s.sys.Read(ctx, project, indexPath())
-	if err != nil {
-		if files.IsCode(err, files.ErrCodeNotFound) {
-			return Index{}, nil
-		}
-		return nil, errors.Wrap(err, "read index")
-	}
-	if len(body) == 0 {
-		return Index{}, nil
-	}
-	var ix Index
-	if err := json.Unmarshal(body, &ix); err != nil {
-		return nil, errors.Wrap(err, "decode index")
-	}
-	if ix == nil {
-		ix = Index{}
-	}
-	return ix, nil
+	return s.GetIndex(ctx, project)
 }
 
 // putMetaLocked mirrors PutMeta but assumes s.mu is held by the caller.
@@ -149,6 +132,10 @@ func (s *SysStore) putMetaLocked(ctx context.Context, project string, meta Meta)
 // GetIndex returns the path↔doc_id catalog for project (empty map if missing).
 func (s *SysStore) GetIndex(ctx context.Context, project string) (Index, error) {
 	body, err := s.sys.Read(ctx, project, indexPath())
+	return decodeIndex(body, err)
+}
+
+func decodeIndex(body []byte, err error) (Index, error) {
 	if err != nil {
 		if files.IsCode(err, files.ErrCodeNotFound) {
 			return Index{}, nil

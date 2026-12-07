@@ -554,8 +554,7 @@ End-to-end data flow for a `file_write(.pdf)` followed by `file_search` under
        (gpt-5.4-mini)
              |
              v
-       sysFS.Write tree JSON
-       sysFS.Write index.json (path↔doc_id)
+       One tenant transaction: tree, catalog, metadata
 ```
 
 The only network egress is the OpenAI Responses-API call.
@@ -567,15 +566,15 @@ Notation: `userFS` is the user-facing fileio (the same instance `rag_plugin` wra
 
 | Tool          | Behavior under `pageindex_plugin`                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `file_write`  | 1) `userFS.Write(project, path, content, mode)` — exactly today's path. 2) If `path` ends with `.pdf`/`.md`: invoke `Indexer.Index(ctx, content, opts)` in-process (bounded LLM fan-out per §2.6.4); on success, `sysFS.Write("pageindex/<doc_id>.json", treeJSON, TRUNCATE)` and update `sysFS:"pageindex/_meta.json"` plus the path↔doc_id mapping in `sysFS:"pageindex/index.json"`. Other extensions (`.txt`, `.json`): step 1 only. |
+| `file_write` | Write the source via ordinary FileIO. For Markdown/PDF, build the tree outside the tenant lock, then verify the active source generation and commit its summary, tree, catalog, and metadata together. Refusal does not revoke the already-written source. |
 | `file_read`   | `userFS.Read(...)` — unchanged, including offsets. Random IO works for every path under this plugin since user content is in the user namespace.                                                                                                                                                                                                                                                                                         |
 | `file_stat`   | `userFS.Stat(...)` — unchanged.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `file_list`   | `userFS.List(...)` — unchanged. **System namespace is invisible** (enforced at the SQL layer, not by path filter — see §2.6.3).                                                                                                                                                                                                                                                                                                          |
-| `file_delete` | `userFS.Delete(...)` then if a mapping exists: `sysFS.Delete("pageindex/<doc_id>.json")` and update `sysFS:"pageindex/index.json"`/`pageindex/_meta.json`.                                                                                                                                                                                                                                                                               |
+| `file_delete` | Delete matching sources and their derived PageIndex files together. Remove the catalog and metadata after the last entry; keep ordinary FileIO version history. |
 | `file_rename` | The one `userFS` rename. Since 2026-11-27 the package's `Rename` forwards to FileIO with no derived-state hook (`AtomicSystemFS.RenameWithState` was removed); FileIO does no PageIndex catalog or tree work on a move, and no model call runs. |
 | `file_search` | The interesting case — see §2.6.2.                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-Two non-obvious consequences of letting `userFS` handle steps 1 of write/delete/rename:
+Two consequences of reusing FileIO mutation primitives:
 
 - **Versioning, MinIO replication, advisory locks, audit logs** — all already implemented in
   `*files.Service` ([service.go](../../internal/mcp/files/service.go),
@@ -665,11 +664,13 @@ The path↔doc_id mapping (formerly `mcp_pageindex_docs`) becomes a single
 }
 ```
 
-Mutations are serialized by `*files.Service`'s existing per-path advisory lock on
-`pageindex/index.json`, so concurrent writes to different user paths can each contend for
-the same lock briefly but never corrupt the file. For high-mutation projects (~ >50 RPS of
-indexing writes — far above expected) we would shard `index.json` into
-`pageindex/index/<bucket>.json`; the v1 design defers that until measurements demand it.
+Mutations run under the same FileIO database lock as the authenticated tenant's source mutations,
+including across service instances. Admit the final active system-file usage against the tenant's
+100 MB and 65,535-file allowance across all projects, separate from user-file accounting. A failed
+publication leaves prior derived files and their versions intact; source-hash checks still prevent
+stale trees from serving changed content. Deletion can reclaim old unpublished trees when the
+exact source path, retained source rows, or catalog proves ownership. It does not guess the source
+of a historical tree whose path can no longer be established.
 
 #### 2.6.4 Indexer
 
