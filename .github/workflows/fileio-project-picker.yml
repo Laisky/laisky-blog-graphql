@@ -23,10 +23,10 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
+          version: 12.28.0
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.22.3'
+          node-version: '24.24.0'
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install locked dependencies
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
       - name: Namespace SQL guard
         run: bash .scripts/check_system_owner.sh
       - name: Initialize shared PostgreSQL extension before parallel tests

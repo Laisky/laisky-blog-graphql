@@ -232,7 +232,7 @@ changing charging/refund policy without a separate product decision.
 ## HOWTO: patch the caller build toolchain
 
 Build the caller with Go 1.27.3 or a later patched Go 1.27 release. The module
-minimum, Docker builder and explicit CI pins now select 1.27.4 (see
+minimum, Docker builder and explicit CI pins now select 1.27.5 (see
 [the toolchain note](../ref/go_toolchain.md)); workflows that read `go.mod`
 inherit that minimum. [GO-2026-6809](https://pkg.go.dev/vuln/GO-2026-6809)
 affects `crypto/x509.Certificate.Verify` in earlier toolchains, and the

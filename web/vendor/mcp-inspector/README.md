@@ -1,16 +1,16 @@
 # MCP Inspector browser package
 
-GraphQL embeds the Inspector 1.0.6 browser app in its own same-origin page.
+GraphQL embeds the Inspector 1.0.8 browser app in its own same-origin page.
 The registry package prebuild includes Zod 3, affected by
 [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
 A pnpm override cannot patch prebuilt bytes. This archive rebuilds the
-[original UI source](https://github.com/modelcontextprotocol/inspector/tree/2997156791354497acb66091c79a2409d7f14429)
+[original UI source](https://github.com/modelcontextprotocol/inspector/tree/c4071fed6cc2cdea668c2091d6b7f994615d3db6)
 with audited dependencies, including Zod 4.6.7 and MCP SDK 1.32.2. There
 are no source edits. It adds no Node service, proxy, or runtime download.
 The upstream licensing terms are included in the original distribution layout.
 
 To verify the checked-in archive, run `bash check-rebuild.sh` from this
-directory with Node 22.22.3 and npm 10.9.8. The script verifies the pinned
+directory with Node 24.24.0 and npm 11.21.3. The script verifies the pinned
 source archive checksum, installs the locked graph without lifecycle
 hooks, audits the client's production dependencies, builds the client,
 and compares the resulting archive byte for byte. The original client

@@ -16,14 +16,15 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Budget for an empty Go build cache plus setup and cache upload.
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: true
       - name: Install pinned import formatter
         run: go install golang.org/x/tools/cmd/goimports@v0.53.0
@@ -34,6 +35,7 @@ jobs:
       - name: Validate fail-closed gate controls
         run: python3 .scripts/test_fast_ci.py
       - name: Formatting and essential unit tests
+        timeout-minutes: 7
         run: python3 .scripts/fast_ci.py --evidence /tmp/fast-unit
       - name: Keep reviewed source unchanged
         run: git diff --exit-code
