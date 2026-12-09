@@ -16,7 +16,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Allow cold-cache restore and save outside the bounded test step.
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +35,7 @@ jobs:
       - name: Validate fail-closed gate controls
         run: python3 .scripts/test_fast_ci.py
       - name: Formatting and essential unit tests
+        timeout-minutes: 5
         run: python3 .scripts/fast_ci.py --evidence /tmp/fast-unit
       - name: Keep reviewed source unchanged
         run: git diff --exit-code
