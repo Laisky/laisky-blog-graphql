@@ -1,13 +1,13 @@
 # Go toolchain
 
-The repository targets Go 1.27.4 on Debian Bookworm.
+The repository targets Go 1.27.5 on Debian Bookworm.
 
-- **Source of truth.** The root `go.mod` `go` directive (`go 1.27.4`) is the
+- **Source of truth.** The root `go.mod` `go` directive (`go 1.27.5`) is the
   module and language floor and the release every build uses. A `toolchain`
   directive, if one is ever added, takes precedence.
 - **Docker.** The production build stage uses the official
-  `golang:1.27.4-bookworm` image.
-- **CI.** Each `actions/setup-go` step either pins `go-version: '1.27.4'` or
+  `golang:1.27.5-bookworm` image.
+- **CI.** Each `actions/setup-go` step either pins `go-version: '1.27.5'` or
   reads `go-version-file: go.mod`. The CodeQL job uses `go-version: 1.27`,
   which resolves to the newest 1.27 patch release.
 - **Drift guard.** `.scripts/test_go_toolchain.py` fails when a tracked

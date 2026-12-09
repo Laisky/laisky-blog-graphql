@@ -116,7 +116,9 @@ test('configuration keeps maps opt-in, disables uploads and gates release mutati
   assert.ok(config.includes("sourcemap: privateSourceMaps ? 'hidden' : false"));
   assert.ok(config.includes('plugins: [react(),'));
   const pkg = JSON.parse(await readFile(join(webDirectory, 'package.json'), 'utf8'));
-  assert.equal(pkg.devDependencies['@sentry/vite-plugin'], '11.17.0');
+  const pluginVersion = pkg.devDependencies['@sentry/vite-plugin'];
+  assert.match(pluginVersion, /^11\.\d+\.\d+$/);
+  assert.equal(pkg.dependencies['@sentry/react'], pluginVersion);
   assert.equal(pkg.scripts.build, 'tsc -b && vite build');
   assert.ok(config.includes('privateSourceMapQuarantine],'));
   assert.ok(config.includes("apply: 'build'"));

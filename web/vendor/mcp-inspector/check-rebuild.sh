@@ -2,8 +2,8 @@
 # Verify the vendored package by rebuilding original Inspector sources.
 set -euo pipefail
 vendor="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-commit=2997156791354497acb66091c79a2409d7f14429
-source_sha256=ca73a3d7fb6d702cc596cfc46efd51ee72536212a6ad29d3871a47f3f2d3a6fc
+commit=c4071fed6cc2cdea668c2091d6b7f994615d3db6
+source_sha256=d2ece411edaebca56ace56d525ad59df4a49d974a2a17d8c8627d0077f86f278
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -24,7 +24,14 @@ for (const folder of ['.', 'client', 'server', 'cli']) {
       if (manifest[key] && Object.hasOwn(manifest[key], name)) manifest[key][name] = version;
     }
   }
-  if (folder === '.') manifest.overrides = { ...manifest.overrides, ...pins };
+  if (folder === '.') {
+    // Do not let a narrower upstream range override supersede an exact pin.
+    const inherited = Object.fromEntries(
+      Object.entries(manifest.overrides ?? {}).filter(([key]) =>
+        !Object.keys(pins).some(name => key.startsWith(name + '@'))),
+    );
+    manifest.overrides = { ...inherited, ...pins };
+  }
   fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n');
 }
 JS
@@ -32,4 +39,4 @@ npm ci --ignore-scripts --no-fund --no-audit
 npm audit --omit=dev --workspace=client
 npm run build --workspace=client --ignore-scripts
 npm pack --workspace=client --ignore-scripts --silent
-cmp -- modelcontextprotocol-inspector-client-1.0.6.tgz "$vendor/inspector-client-1.0.6.tgz"
+cmp -- modelcontextprotocol-inspector-client-1.0.8.tgz "$vendor/inspector-client-1.0.8.tgz"
