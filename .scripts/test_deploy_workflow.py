@@ -139,9 +139,12 @@ class Transport:
             result.update(supportedVersions=["2026-07-28"],
                           _meta={"io.modelcontextprotocol/serverInfo": {"name": "LAISKY MCP SERVER"}})
         else:
-            result.update(cacheScope="private", tools=[{"name": "web_search"}, {"name": "web_fetch"}])
+            names = ["web_search", "web_fetch", "find_tool", "mcp_pipe"]
+            if restored or scenario != "unready_database_tools":
+                names.extend(["file_list", "file_read", "file_write", "memory_before_turn", "memory_after_turn"])
+            result.update(cacheScope="private", tools=[{"name": name} for name in names])
         if scenario == "extended_catalog" and method == "tools/list":
-            result["tools"] = [{"name": "extra_tool"}, {"name": "web_fetch"}, {"name": "web_search"}]
+            result["tools"] = [{"name": "extra_tool"}, *reversed(result["tools"])]
             result["extra"] = {"order": "irrelevant"}
         payload = {"jsonrpc": "2.0", "id": body["id"], "result": result}
         if fail and scenario == "unready_error": payload["error"] = {"code": -32000, "message": "fixture"}
@@ -298,7 +301,7 @@ class DeploymentContract(unittest.TestCase):
     def test_running_matching_image_without_mcp_readiness_rolls_back(self):
         """HTTP liveness/image identity alone must not accept an unusable MCP server."""
         for reason in ("http", "redirect", "html", "type", "error", "id", "partial",
-                       "version", "server", "catalog", "missing_tool", "cache", "shape", "session", "large"):
+                       "version", "server", "catalog", "missing_tool", "database_tools", "cache", "shape", "session", "large"):
             with self.subTest(reason=reason):
                 result, calls = self.run_deploy("unready_" + reason)
                 self.assertNotEqual(result.returncode, 0, result.stderr)

@@ -130,6 +130,20 @@ func runAPI(ctx context.Context) error {
 		oneAPIDB   *gorm.DB
 		dbMutex    sync.Mutex
 	)
+	// Stop MCP workers before closing their pools, including on partial startup failure.
+	ctx, stopServices := context.WithCancel(ctx)
+	defer func() {
+		stopServices()
+		if mcpPGXPool != nil {
+			mcpPGXPool.Close()
+		}
+		if mcpDB != nil {
+			if closeErr := mcpDB.DB.Close(); closeErr != nil {
+				logger.Warn("close MCP postgres pool", zap.Error(closeErr))
+			}
+		}
+	}()
+
 	userStore := strings.ToLower(strings.TrimSpace(gconfig.S.GetString("settings.web.sso.user_store")))
 	if userStore == "" {
 		userStore = ssoUserStoreMongo
@@ -208,8 +222,7 @@ func runAPI(ctx context.Context) error {
 		}
 		db, err := postgres.NewDB(egCtx, dial)
 		if err != nil {
-			logger.Error("new mcp postgres", zap.Error(err))
-			return nil // Log but don't fail startup
+			return errors.Wrap(err, "connect configured MCP postgres")
 		}
 		pgxPool, pgxErr := pgxpool.New(egCtx, postgres.BuildDSN(dial))
 		if pgxErr != nil {

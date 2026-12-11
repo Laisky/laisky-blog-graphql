@@ -228,7 +228,10 @@ jobs:
                             else:
                                 tools = result.get("tools")
                                 require(isinstance(tools, list) and all(isinstance(tool, dict) for tool in tools))
-                                require({"web_fetch", "web_search"} <= {tool.get("name") for tool in tools})
+                                # b1 requires database-backed tools, not just the public search/fetch path.
+                                required = {"web_fetch", "web_search", "file_list", "file_read",
+                                            "file_write", "memory_before_turn", "memory_after_turn"}
+                                require(required <= {tool.get("name") for tool in tools})
                                 require(result.get("cacheScope") == "private")
                         break
                     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
