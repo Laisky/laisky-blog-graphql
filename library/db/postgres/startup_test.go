@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,7 +64,6 @@ func TestStartupDoesNotRetryPermanentErrorsAndClosesPool(t *testing.T) {
 	}{
 		{"invalid credentials", &pgconn.PgError{Code: "28P01"}},
 		{"database does not exist", &pgconn.PgError{Code: "3D000"}},
-		{"unknown hostname", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{IsNotFound: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
@@ -123,5 +124,94 @@ func TestStalledPingsRespectStartupDeadline(t *testing.T) {
 		require.Greater(t, attempts, 1)
 		require.LessOrEqual(t, attempts, startupAttempts)
 		require.LessOrEqual(t, time.Since(start), startupTimeout)
+	})
+}
+
+// notFound is the resolver answer Docker's embedded DNS gives while a service alias is not registered yet.
+func notFound(host string) *net.DNSError {
+	return &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
+
+// pgxConnectError returns the error a real pgx ping reports when host resolution fails.
+func pgxConnectError(t *testing.T, lookupErr error) error {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(BuildDSN(DialInfo{Addr: "postgres.internal", DBName: "mcp", User: "mcp", Pwd: "secret"}))
+	require.NoError(t, err)
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return nil, lookupErr }
+	db := stdlib.OpenDB(*cfg)
+	defer func() { require.NoError(t, db.Close()) }()
+	pingErr := db.PingContext(t.Context())
+	require.Error(t, pingErr)
+	return pingErr
+}
+
+func TestStartupRetriesDNSFailuresWithinTheSameBudget(t *testing.T) {
+	realNotFound := pgxConnectError(t, notFound("postgres.internal"))
+	var dnsErr *net.DNSError
+	require.ErrorAs(t, realNotFound, &dnsErr, "pgx must keep the resolver error in its chain")
+	require.NotContains(t, realNotFound.Error(), "secret", "connection errors must not reveal the password")
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"name not found", notFound("postgres")},
+		{"name not found inside a dial error", &net.OpError{Op: "dial", Net: "tcp", Err: notFound("postgres")}},
+		{"temporary resolver failure", &net.DNSError{Err: "server misbehaving", Name: "postgres", IsTemporary: true}},
+		{"real pgx connect error", realNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.True(t, retryableStartupError(tc.err))
+			synctest.Test(t, func(t *testing.T) {
+				attempts := 0
+				err := waitForStartup(t.Context(), func(context.Context) error {
+					attempts++
+					if attempts < 3 {
+						return tc.err
+					}
+					return nil
+				})
+				require.NoError(t, err)
+				require.Equal(t, 3, attempts)
+			})
+		})
+	}
+}
+
+func TestStartupGivesUpOnAPermanentlyUnknownHostAndClosesPool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg, err := pgx.ParseConfig(BuildDSN(DialInfo{Addr: "missing.invalid", DBName: "mcp", User: "mcp"}))
+		require.NoError(t, err)
+		lookups := 0
+		cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) {
+			lookups++
+			return nil, notFound(host)
+		}
+		db := stdlib.OpenDB(*cfg)
+
+		start := time.Now()
+		handle, err := prepareDB(t.Context(), db)
+		require.Nil(t, handle)
+		var dnsErr *net.DNSError
+		require.ErrorAs(t, err, &dnsErr)
+		require.ErrorContains(t, err, fmt.Sprintf("after %d attempt", startupAttempts))
+		// sslmode=prefer resolves once for each TLS and plaintext fallback of a ping.
+		require.Equal(t, 2*startupAttempts, lookups)
+		require.LessOrEqual(t, time.Since(start), startupTimeout)
+		require.ErrorContains(t, db.PingContext(t.Context()), "sql: database is closed")
+	})
+}
+
+func TestStartupCancellationInterruptsDNSBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		err := waitForStartup(ctx, func(context.Context) error {
+			calls++
+			cancel()
+			return notFound("postgres")
+		})
+		require.Equal(t, 1, calls)
+		require.ErrorIs(t, err, context.Canceled)
 	})
 }

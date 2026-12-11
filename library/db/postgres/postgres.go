@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"strings"
 	"time"
 
 	errors "github.com/Laisky/errors/v2"
@@ -27,9 +28,24 @@ type DialInfo struct {
 	Pwd string
 }
 
-// BuildDSN builds a PostgreSQL DSN for shared database clients.
+// BuildDSN builds a PostgreSQL keyword/value DSN for shared database clients.
+// Simple values are written unchanged; empty values and values with spaces,
+// quotes or backslashes are quoted as libpq requires, so a passwordless login
+// or a password with a space no longer swallows the following keyword.
 func BuildDSN(dialInfo DialInfo) string {
-	return "host=" + dialInfo.Addr + " user=" + dialInfo.User + " password=" + dialInfo.Pwd + " dbname=" + dialInfo.DBName + " port=5432 sslmode=prefer TimeZone=UTC"
+	return "host=" + dsnValue(dialInfo.Addr) +
+		" user=" + dsnValue(dialInfo.User) +
+		" password=" + dsnValue(dialInfo.Pwd) +
+		" dbname=" + dsnValue(dialInfo.DBName) +
+		" port=5432 sslmode=prefer TimeZone=UTC"
+}
+
+// dsnValue quotes one keyword/value DSN value when libpq parsing would otherwise change it.
+func dsnValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r\v\f'\\") {
+		return value
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 const (
@@ -103,6 +119,8 @@ func waitForStartup(ctx context.Context, ping func(context.Context) error) error
 }
 
 // retryableStartupError keeps authentication and invalid configuration failures immediate.
+// Every resolver failure is retried within the same budget: Docker's embedded DNS
+// answers NXDOMAIN for a service alias until its container joins the network.
 func retryableStartupError(err error) bool {
 	var serverErr *pgconn.PgError
 	if errors.As(err, &serverErr) {
@@ -114,8 +132,8 @@ func retryableStartupError(err error) bool {
 		}
 	}
 	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-		return false
+	if errors.As(err, &dnsErr) {
+		return true
 	}
 	var networkErr *net.OpError
 	return errors.As(err, &networkErr) ||
