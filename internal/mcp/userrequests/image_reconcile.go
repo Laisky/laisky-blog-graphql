@@ -207,7 +207,9 @@ func (s *Service) leaseDueImageKey(ctx context.Context, run uuid.UUID, key strin
 // ReconcileImageObjects until one processes less than a full batch, ctx ends
 // (checked between passes), a pass settles no key at all, or
 // imageReconcileMaxPasses ran. Each pass runs detached from ctx with its own
-// imageReconcileTimeout, so shutdown never interrupts a pass midway. A pass
+// imageReconcileTimeout, but at most backgroundShutdownGrace beyond the
+// cancellation of ctx: a pass whose context ends leaves its due claims and
+// delete leases for the next pass, so shutdown may interrupt it. A pass
 // with failures does not end the tick by itself: a key whose delete failed
 // keeps a live lease, so the next pass works on other claims, and one key
 // that keeps failing cannot hold the backlog to one batch per interval. A
@@ -219,14 +221,13 @@ func (s *Service) ReconcileImageObjectsTick(ctx context.Context, objects ImageOb
 	if batch <= 0 {
 		batch = DefaultImageOrphanSweepBatch
 	}
-	detached := context.WithoutCancel(ctx) //nolint:contextcheck // a started pass finishes; ctx only stops further passes
 	var total ImageReconcileResult
 	var tickErr error
 	for range imageReconcileMaxPasses {
 		if ctx.Err() != nil {
 			break
 		}
-		passCtx, cancel := context.WithTimeout(detached, imageReconcileTimeout)
+		passCtx, cancel := detachedPassContext(ctx, imageReconcileTimeout)
 		result, err := s.ReconcileImageObjects(passCtx, objects)
 		cancel()
 		total.add(result)
@@ -244,7 +245,7 @@ func (s *Service) ReconcileImageObjectsTick(ctx context.Context, objects ImageOb
 			break
 		}
 	}
-	backlogCtx, cancel := context.WithTimeout(detached, imageReconcileTimeout)
+	backlogCtx, cancel := detachedPassContext(ctx, imageReconcileTimeout)
 	defer cancel()
 	backlog, err := s.imageClaimBacklog(backlogCtx)
 	if err != nil {

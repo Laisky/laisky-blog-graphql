@@ -815,7 +815,7 @@ func (s *Service) StartImageGCWorker(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				sweepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute) //nolint:contextcheck // detached context for background sweep
+				sweepCtx, cancel := detachedPassContext(ctx, time.Minute)
 				if _, err := s.GCExpiredImageRefs(sweepCtx); err != nil {
 					s.log().Warn("gc expired image refs", zap.Error(err))
 				}
