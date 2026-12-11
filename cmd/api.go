@@ -18,7 +18,6 @@ import (
 	gcmd "github.com/Laisky/go-utils/v6/cmd"
 	logSDK "github.com/Laisky/go-utils/v6/log"
 	"github.com/Laisky/zap"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/redis/go-redis/v9"
@@ -27,14 +26,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp"
-	"github.com/Laisky/laisky-blog-graphql/internal/mcp/askuser"
-	"github.com/Laisky/laisky-blog-graphql/internal/mcp/calllog"
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/files"
 	mcpmemory "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory"
 	mcpplugin "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory/plugin"
-	ragplugin "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory/plugins/rag"
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/rag"
-	"github.com/Laisky/laisky-blog-graphql/internal/mcp/userrequests"
 	"github.com/Laisky/laisky-blog-graphql/internal/web"
 	blogCtl "github.com/Laisky/laisky-blog-graphql/internal/web/blog/controller"
 	blogDao "github.com/Laisky/laisky-blog-graphql/internal/web/blog/dao"
@@ -47,7 +42,6 @@ import (
 	telegramSvc "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
 	"github.com/Laisky/laisky-blog-graphql/library/db/arweave"
 	mongodb "github.com/Laisky/laisky-blog-graphql/library/db/mongo"
-	"github.com/Laisky/laisky-blog-graphql/library/db/postgres"
 	rlibs "github.com/Laisky/laisky-blog-graphql/library/db/redis"
 	"github.com/Laisky/laisky-blog-graphql/library/log"
 	"github.com/Laisky/laisky-blog-graphql/library/memlimit"
@@ -122,25 +116,19 @@ func runAPI(ctx context.Context) error {
 	// Parallel database initialization using errgroup
 	// ============================================================
 	var (
-		monitorDB  mongodb.DB
-		telegramDB mongodb.DB
-		blogDB     mongodb.DB
-		mcpDB      *postgres.DB
-		mcpPGXPool *pgxpool.Pool
-		oneAPIDB   *gorm.DB
-		dbMutex    sync.Mutex
+		monitorDB       mongodb.DB
+		telegramDB      mongodb.DB
+		blogDB          mongodb.DB
+		mcpStoresOpened *mcpStores
+		oneAPIDB        *gorm.DB
+		dbMutex         sync.Mutex
 	)
 	// Stop MCP workers before closing their pools, including on partial startup failure.
 	ctx, stopServices := context.WithCancel(ctx)
 	defer func() {
 		stopServices()
-		if mcpPGXPool != nil {
-			mcpPGXPool.Close()
-		}
-		if mcpDB != nil {
-			if closeErr := mcpDB.DB.Close(); closeErr != nil {
-				logger.Warn("close MCP postgres pool", zap.Error(closeErr))
-			}
+		if closeErr := mcpStoresOpened.Close(); closeErr != nil {
+			logger.Warn("close MCP postgres pools", zap.Error(closeErr))
 		}
 	}()
 
@@ -204,36 +192,24 @@ func runAPI(ctx context.Context) error {
 		return nil
 	})
 
-	// PostgreSQL: MCP database
-	eg.Go(func() error {
-		dial := postgres.DialInfo{
-			Addr:   gconfig.S.GetString("settings.db.mcp.addr"),
-			DBName: gconfig.S.GetString("settings.db.mcp.db"),
-			User:   gconfig.S.GetString("settings.db.mcp.user"),
-			Pwd:    gconfig.S.GetString("settings.db.mcp.pwd"),
-		}
-		if dial.Addr == "" || dial.DBName == "" || dial.User == "" {
-			logger.Warn("mcp database configuration incomplete",
-				zap.Bool("addr_empty", dial.Addr == ""),
-				zap.Bool("db_empty", dial.DBName == ""),
-				zap.Bool("user_empty", dial.User == ""),
-			)
-			return nil // Not a critical error
-		}
-		db, err := postgres.NewDB(egCtx, dial)
-		if err != nil {
-			return errors.Wrap(err, "connect configured MCP postgres")
-		}
-		pgxPool, pgxErr := pgxpool.New(egCtx, postgres.BuildDSN(dial))
-		if pgxErr != nil {
-			logger.Warn("new mcp pgx pool", zap.Error(pgxErr))
-		}
-		dbMutex.Lock()
-		mcpDB = db
-		mcpPGXPool = pgxPool
-		dbMutex.Unlock()
-		return nil
-	})
+	// PostgreSQL: MCP database. An absent group leaves MCP storage off; a
+	// configured one must come up, or startup fails.
+	mcpDatabase, mcpConfigErr := loadMCPDatabaseConfig(gconfig.S.Get)
+	if mcpConfigErr != nil {
+		return errors.Wrap(mcpConfigErr, "load MCP database configuration")
+	}
+	if mcpDatabase.Configured {
+		eg.Go(func() error {
+			stores, err := openMCPStores(egCtx, mcpDatabase.Dial)
+			if err != nil {
+				return err
+			}
+			dbMutex.Lock()
+			mcpStoresOpened = stores
+			dbMutex.Unlock()
+			return nil
+		})
+	}
 
 	// Wait for all database connections
 	if err := eg.Wait(); err != nil {
@@ -358,175 +334,27 @@ func runAPI(ctx context.Context) error {
 	ragSettings := rag.LoadSettingsFromConfig()
 	args.RAGSettings = ragSettings
 	filePluginSettings := mcpplugin.LoadSettingsFromConfig()
-	if mcpDB != nil {
-		var (
-			askSvc  *askuser.Service
-			callSvc *calllog.Service
-			userSvc *userrequests.Service
-			ragSvc  *rag.Service
-			svcMu   sync.Mutex
-		)
-
-		egServices, _ := errgroup.WithContext(ctx) //nolint:contextcheck // service constructors do not accept context
-
-		egServices.Go(func() error {
-			start := time.Now()
-			svc, err := askuser.NewService(mcpDB.DB, logger.Named("ask_user"))
-			if err != nil {
-				logger.Error("init ask_user service", zap.Error(err))
-				return nil
-			}
-			svcMu.Lock()
-			askSvc = svc
-			svcMu.Unlock()
-			logger.Debug("ask_user service initialization completed",
-				zap.Duration("duration", time.Since(start)))
-			return nil
+	args.MCPToolsSettings = mcp.LoadToolsSettingsFromConfig()
+	if mcpStoresOpened != nil {
+		services, err := initMCPServices(ctx, mcpBootstrap{
+			DB:            mcpStoresOpened.db.DB,
+			CallLogDB:     mcpStoresOpened.pgx,
+			RAG:           ragSettings,
+			Files:         files.LoadSettingsFromConfig(),
+			Memory:        mcpmemory.LoadSettingsFromConfig(),
+			DefaultPlugin: filePluginSettings.DefaultPlugin,
+			FileIOEnabled: args.MCPToolsSettings.FileIOEnabled,
+			MemoryEnabled: args.MCPToolsSettings.MemoryEnabled,
+			ConfigGet:     gconfig.S.Get,
+			Logger:        logger,
+			Constructors:  defaultMCPServiceConstructors(),
 		})
-
-		egServices.Go(func() error {
-			start := time.Now()
-			if mcpPGXPool == nil {
-				logger.Warn("skip call_log service initialization because pgx pool is unavailable")
-				return nil
-			}
-			svc, err := calllog.NewService(mcpPGXPool, logger.Named("call_log"), nil)
-			if err != nil {
-				logger.Error("init call_log service", zap.Error(err))
-				return nil
-			}
-			svcMu.Lock()
-			callSvc = svc
-			svcMu.Unlock()
-			logger.Debug("call_log service initialization completed",
-				zap.Duration("duration", time.Since(start)))
-			return nil
-		})
-
-		egServices.Go(func() error {
-			start := time.Now()
-			svc, err := userrequests.NewService(mcpDB.DB, logger.Named("user_requests"), nil, userrequests.LoadSettingsFromConfig()) //nolint:contextcheck // service factory does not require request context
-			if err != nil {
-				logger.Error("init user_requests service", zap.Error(err))
-				return nil
-			}
-			svc.StartRetentionWorker(ctx)
-			svcMu.Lock()
-			userSvc = svc
-			svcMu.Unlock()
-			logger.Debug("user_requests service initialization completed",
-				zap.Duration("duration", time.Since(start)))
-			return nil
-		})
-
-		if ragSettings.Enabled {
-			embedder := rag.NewOpenAIEmbedder(ragSettings.OpenAIBaseURL, ragSettings.EmbeddingModel, nil,
-				rag.WithLogger(logger.Named("rag_embedder")))
-			chunker := rag.ParagraphChunker{}
-			egServices.Go(func() error {
-				start := time.Now()
-				svc, err := rag.NewService(mcpDB.DB, embedder, chunker, ragSettings, logger.Named("extract_key_info"))
-				if err != nil {
-					logger.Error("init extract_key_info service", zap.Error(err))
-					return nil
-				}
-				svcMu.Lock()
-				ragSvc = svc
-				svcMu.Unlock()
-				logger.Debug("rag service initialization completed",
-					zap.Duration("duration", time.Since(start)))
-				return nil
-			})
-		}
-
-		if err := egServices.Wait(); err != nil {
+		if err != nil {
 			return errors.Wrap(err, "initialize MCP services")
 		}
-
-		if askSvc != nil {
-			args.AskUserService = askSvc
-			if args.TelegramSvc != nil {
-				args.TelegramSvc.SetAskUserService(askSvc)
-			}
-		} else {
-			logger.Warn("ask_user service unavailable")
-		}
-
-		if callSvc != nil {
-			args.CallLogService = callSvc
-		} else {
-			logger.Warn("call_log service unavailable")
-		}
-
-		if userSvc != nil {
-			args.UserRequestService = userSvc
-			if imageManager, imgErr := buildUserRequestImageManager(ctx, userSvc, logger.Named("user_requests_images")); imgErr != nil {
-				if !errors.Is(imgErr, userrequests.ErrImageFeatureDisabled) {
-					logger.Warn("user_requests image support unavailable", zap.Error(imgErr))
-				}
-			} else if imageManager != nil {
-				args.UserRequestImages = imageManager
-				imageManager.StartLifecycleController(ctx, logger.Named("user_requests_images"))
-				userSvc.StartImageGCWorker(ctx)
-				userSvc.StartImageReconcileWorker(ctx, imageManager)
-			}
-		} else {
-			logger.Warn("user_requests service unavailable")
-		}
-
-		if ragSettings.Enabled {
-			if ragSvc != nil {
-				args.RAGService = ragSvc
-			} else {
-				logger.Warn("rag service unavailable despite being enabled")
-			}
-		}
-
-		if files.LegacyConfigConfigured() {
-			logger.Warn("settings.mcp.files.* is deprecated; use settings.mcp.tools.memory.plugins.rag.*")
-		}
-
-		filesSettings := files.LoadSettingsFromConfig()
-		if mcpDB != nil {
-			memorySettings := mcpmemory.LoadSettingsFromConfig()
-			credential, credErr := buildFileCredentialProtector(filesSettings)
-			if credErr != nil {
-				return errors.Wrap(credErr, "invalid mcp files credential configuration")
-			}
-			embedder := rag.NewOpenAIEmbedder(filesSettings.EmbeddingBaseURL, filesSettings.EmbeddingModel, nil,
-				rag.WithLogger(logger.Named("files_embedder")))
-			rerankClient := files.NewCohereRerankClient(filesSettings.Search.RerankEndpoint, filesSettings.Search.RerankModel, filesSettings.Search.RerankTimeout)
-			fileSvc, err := files.NewServiceWithContext(ctx, mcpDB.DB, filesSettings, embedder, rerankClient, credential, logger.Named("mcp_files"), nil, nil)
-			if err != nil {
-				logger.Warn("file service unavailable", zap.Error(err))
-			} else {
-				args.FilesService = fileSvc
-
-				ragFilePlugin, pluginErr := ragplugin.New(fileSvc)
-				if pluginErr != nil {
-					return errors.Wrap(pluginErr, "new rag file plugin")
-				}
-
-				fileManager, managerErr := newMCPFileManager(gconfig.S.Get, logger, filePluginSettings.DefaultPlugin, ragFilePlugin)
-				if managerErr != nil {
-					return errors.Wrap(managerErr, "new mcp file plugin manager")
-				}
-				args.MCPFileService = fileManager
-
-				if startErr := fileManager.StartAll(ctx); startErr != nil {
-					logger.Warn("start file plugin manager", zap.Error(startErr))
-				}
-
-				memorySvc, memoryErr := mcpmemory.NewService(mcpDB.DB, fileManager, memorySettings, logger.Named("mcp_memory"), nil)
-				if memoryErr != nil {
-					logger.Warn("memory service unavailable", zap.Error(memoryErr))
-				} else {
-					args.MemoryService = memorySvc
-				}
-			}
-		}
+		services.apply(&args)
 	} else {
-		logger.Warn("MCP services skipped due to missing database connection")
+		logger.Warn("MCP services skipped: settings.db.mcp is not configured")
 	}
 	logger.Debug("mcp services initialization completed",
 		zap.Duration("duration", time.Since(mcpStart)))
@@ -534,8 +362,7 @@ func runAPI(ctx context.Context) error {
 	logger.Info("service initialization completed",
 		zap.Duration("duration", time.Since(serviceInitStart)))
 
-	// Load MCP tools settings to control which tools are enabled
-	args.MCPToolsSettings = mcp.LoadToolsSettingsFromConfig()
+	// MCP tools settings control which tools are enabled.
 	logger.Info("loaded MCP tools settings",
 		zap.Bool("web_search_enabled", args.MCPToolsSettings.WebSearchEnabled),
 		zap.Bool("web_fetch_enabled", args.MCPToolsSettings.WebFetchEnabled),

@@ -101,7 +101,13 @@
       "TestValidateStartupConfigChecksAuthorityURLsAndGateways",
       "TestStaleShadowSettingsNeitherWrapNorReplay",
       "TestNewMCPFileManagerIsSilentForOrdinaryConfig",
-      "TestNewMCPFileManagerIgnoresStalePageIndexConfig"
+      "TestNewMCPFileManagerIgnoresStalePageIndexConfig",
+      "TestMCPDatabaseConfigAcceptsCompleteAndAbsentGroups",
+      "TestMCPDatabaseConfigRejectsPartialOrMalformedGroups",
+      "TestMCPBootstrapFailsWhenARequiredParallelServiceFails",
+      "TestMCPBootstrapTreatsAMissingServiceAsAFailure",
+      "TestMCPBootstrapFailsWhenFileIOFails",
+      "TestMCPBootstrapBuildsExtractKeyInfoOnlyWhenEnabled"
     ]
   },
   {
@@ -406,7 +412,11 @@
       "TestQuotaReportUsesEnforcedDefaults",
       "TestImageServerErrorsHideInternalDetails",
       "TestImageLockIDsSerializeQuotaPerUserAcrossPrefixes",
-      "TestImageClaimsTableGainsSHAColumn"
+      "TestImageClaimsTableGainsSHAColumn",
+      "TestDetachedPassContextOutlivesCancellationOnlyForTheGrace",
+      "TestDetachedPassContextKeepsItsTimeout",
+      "TestDetachedPassContextStartsTheGraceForAnAlreadyCanceledParent",
+      "TestDetachedPassContextReleasesEverythingWhenThePassEnds"
     ]
   },
   {
@@ -613,6 +623,23 @@
     "package": "./internal/mcp/memory/plugin",
     "tests": [
       "TestManagerRefusesDisabledPageIndex"
+    ]
+  },
+  {
+    "package": "./library/db/postgres",
+    "tests": [
+      "TestBuildDSN_KeepsSimpleValuesUnchanged",
+      "TestBuildDSN_RoundTripsValuesThatNeedQuoting",
+      "TestStartupRetriesDNSFailuresWithinTheSameBudget",
+      "TestStartupGivesUpOnAPermanentlyUnknownHostAndClosesPool",
+      "TestStartupCancellationInterruptsDNSBackoff",
+      "TestStartupDoesNotRetryPermanentErrorsAndClosesPool"
+    ]
+  },
+  {
+    "package": "./internal/mcp/calllog",
+    "tests": [
+      "TestRecordOutlivesTheRequestButNotTheWriteTimeout"
     ]
   }
 ]
