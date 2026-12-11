@@ -43,6 +43,7 @@ func validateStartupConfigWithGetter(get configGetter) error {
 	validationErrs := make([]string, 0)
 
 	validateRedisConfig(get, &validationErrs)
+	validateMCPDatabaseConfig(get, &validationErrs)
 	validateMCPToolsConfig(get, &validationErrs)
 	validateRAGConfig(get, &validationErrs)
 	validateUserRequestsConfig(get, &validationErrs)
