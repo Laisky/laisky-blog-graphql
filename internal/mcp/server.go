@@ -51,12 +51,13 @@ func addToolWithSchemaValidation(mcpServer *srv.MCPServer, logger logSDK.Logger,
 	mcpServer.AddTool(definition, handler)
 }
 
-// registerTool registers a tool on the MCP server and records its handler
-// so that mcp_pipe can dynamically invoke any registered tool.
-func (s *Server) registerTool(mcpServer *srv.MCPServer, definition mcp.Tool, handler srv.ToolHandlerFunc) {
-	addToolWithSchemaValidation(mcpServer, s.logger, definition, handler)
+// registerTool binds a tool once so direct calls and pipeline calls share the
+// same adapter, audit, and billing behavior.
+func (s *Server) registerTool(tool tools.Tool, price oneapi.Price) {
+	definition := tool.Definition()
+	handler := s.auditedHandler(definition.Name, price, tool.Handle)
+	addToolWithSchemaValidation(s.sdk, s.logger, definition, handler)
 	s.toolHandlers[definition.Name] = handler
-	s.toolDefinitions[definition.Name] = definition
 }
 
 // logInvalidArrayItemSchemas emits debug logs when an array input property has no items schema.
@@ -92,33 +93,17 @@ type Server struct {
 	handler http.Handler
 	// sdk is the MCP SDK server behind the transport wrappers; dispatch-level
 	// checks (such as the verified-caller tool middleware) are tested on it.
-	sdk                       *srv.MCPServer
-	logger                    logSDK.Logger
-	billingReporter           externalBillingReporter
-	webSearch                 *tools.WebSearchTool
-	webFetch                  *tools.WebFetchTool
-	askUser                   *tools.AskUserTool
-	getUserRequest            *tools.GetUserRequestTool
-	extractKeyInfo            *tools.ExtractKeyInfoTool
-	fileStat                  *tools.FileStatTool
-	fileRead                  *tools.FileReadTool
-	fileWrite                 *tools.FileWriteTool
-	fileDelete                *tools.FileDeleteTool
-	fileRename                *tools.FileRenameTool
-	fileList                  *tools.FileListTool
-	fileSearch                *tools.FileSearchTool
-	memoryBeforeTurn          *tools.MemoryBeforeTurnTool
-	memoryAfterTurn           *tools.MemoryAfterTurnTool
-	memoryRunMaintenance      *tools.MemoryRunMaintenanceTool
-	memoryListDirWithAbstract *tools.MemoryListDirWithAbstractTool
-	mcpPipe                   *tools.MCPPipeTool
-	findTool                  *tools.FindToolTool
-	callLogger                callRecorder
-	holdManager               *userrequests.HoldManager
+	sdk             *srv.MCPServer
+	logger          logSDK.Logger
+	billingReporter externalBillingReporter
+
+	getUserRequest *tools.GetUserRequestTool
+
+	callLogger  callRecorder
+	holdManager *userrequests.HoldManager
 	// toolHandlers maps tool names to their handler functions,
 	// enabling mcp_pipe to dynamically invoke any registered tool.
-	toolHandlers    map[string]srv.ToolHandlerFunc
-	toolDefinitions map[string]mcp.Tool
+	toolHandlers map[string]srv.ToolHandlerFunc
 }
 
 // NewServer constructs an MCP HTTP server.
@@ -160,6 +145,7 @@ func NewServer(
 	}
 
 	hooks := newMCPHooks(logger.Named(log.MCPHooksLoggerScope))
+	addToolListPreferences(hooks, userRequestService, logger.Named("mcp.tools_list_filter"))
 
 	mcpServer := srv.NewMCPServer(
 		"LAISKY MCP SERVER",
@@ -227,9 +213,8 @@ func NewServer(
 	bodyBudget := shared.bodyBudget.normalized()
 	// Order matters: the body budget precedes every body reader (the logger
 	// previews it), the credential gate precedes sessions, preference lookups
-	// and tools, and the tools/list filter reads the body only for verified callers.
+	// and tools. The SDK applies discovery preferences only to verified callers.
 	handler := withAuthorizationHeaderNormalization(streamable, serverLogger.Named("auth"))
-	handler = withToolsListFiltering(handler, serverLogger.Named("tools_list_filter"), userRequestService)
 	handler = withBearerAuthentication(handler, resolveAuthenticator, bodyBudget.AnonymousMaxBytes, shared.resourceMetadataURL, serverLogger.Named("auth_gate"))
 	handler = withHTTPLogging(handler, serverLogger.Named("http"))
 	handler = withRequestBodyBudget(handler, bodyBudget, serverLogger.Named("body_budget"))
@@ -240,7 +225,6 @@ func NewServer(
 		billingReporter: billingReporter,
 		callLogger:      callLogger,
 		toolHandlers:    make(map[string]srv.ToolHandlerFunc),
-		toolDefinitions: make(map[string]mcp.Tool),
 	}
 
 	apiKeyProvider := func(ctx context.Context) string {
@@ -261,8 +245,8 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init web_search tool")
 		}
-		s.webSearch = webSearchTool
-		s.registerTool(mcpServer, webSearchTool.Definition(), s.handleWebSearch)
+
+		s.registerTool(webSearchTool, oneapi.PriceWebSearch)
 	} else if searchProvider != nil && !toolsSettings.WebSearchEnabled {
 		serverLogger.Info("web_search tool disabled by configuration")
 	}
@@ -278,8 +262,8 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init web_fetch tool")
 		}
-		s.webFetch = webFetchTool
-		s.registerTool(mcpServer, webFetchTool.Definition(), s.handleWebFetch)
+
+		s.registerTool(webFetchTool, oneapi.PriceWebFetch)
 	} else if rdb != nil && !toolsSettings.WebFetchEnabled {
 		serverLogger.Info("web_fetch tool disabled by configuration")
 	}
@@ -295,8 +279,8 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init ask_user tool")
 		}
-		s.askUser = askUserTool
-		s.registerTool(mcpServer, askUserTool.Definition(), s.handleAskUser)
+
+		s.registerTool(askUserTool, 0)
 	} else if askUserService != nil && !toolsSettings.AskUserEnabled {
 		serverLogger.Info("ask_user tool disabled by configuration")
 	}
@@ -319,8 +303,9 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init get_user_request tool")
 		}
+
 		s.getUserRequest = getUserRequestTool
-		s.registerTool(mcpServer, getUserRequestTool.Definition(), s.handleGetUserRequest)
+		s.registerTool(getUserRequestTool, 0)
 	} else if userRequestService != nil && !toolsSettings.GetUserRequestEnabled {
 		serverLogger.Info("get_user_request tool disabled by configuration")
 	}
@@ -336,8 +321,8 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init extract_key_info tool")
 		}
-		s.extractKeyInfo = ragTool
-		s.registerTool(mcpServer, ragTool.Definition(), s.handleExtractKeyInfo)
+
+		s.registerTool(ragTool, oneapi.PriceExtractKeyInfo)
 	} else if ragService != nil && !toolsSettings.ExtractKeyInfoEnabled {
 		serverLogger.Info("extract_key_info tool disabled by configuration")
 	}
@@ -347,52 +332,52 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_stat tool")
 		}
-		s.fileStat = fileStatTool
-		s.registerTool(mcpServer, fileStatTool.Definition(), s.handleFileStat)
+
+		s.registerTool(fileStatTool, 0)
 
 		fileReadTool, err := tools.NewFileReadTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_read tool")
 		}
-		s.fileRead = fileReadTool
-		s.registerTool(mcpServer, fileReadTool.Definition(), s.handleFileRead)
+
+		s.registerTool(fileReadTool, 0)
 
 		fileWriteTool, err := tools.NewFileWriteTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_write tool")
 		}
-		s.fileWrite = fileWriteTool
-		s.registerTool(mcpServer, fileWriteTool.Definition(), s.handleFileWrite)
+
+		s.registerTool(fileWriteTool, 0)
 
 		fileDeleteTool, err := tools.NewFileDeleteTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_delete tool")
 		}
-		s.fileDelete = fileDeleteTool
-		s.registerTool(mcpServer, fileDeleteTool.Definition(), s.handleFileDelete)
+
+		s.registerTool(fileDeleteTool, 0)
 
 		fileRenameTool, err := tools.NewFileRenameTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_rename tool")
 		}
-		s.fileRename = fileRenameTool
-		s.registerTool(mcpServer, fileRenameTool.Definition(), s.handleFileRename)
+
+		s.registerTool(fileRenameTool, 0)
 
 		fileListTool, err := tools.NewFileListTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_list tool")
 		}
-		s.fileList = fileListTool
-		s.registerTool(mcpServer, fileListTool.Definition(), s.handleFileList)
+
+		s.registerTool(fileListTool, 0)
 
 		fileSearchTool, err := tools.NewFileSearchTool(fileService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init file_search tool")
 		}
-		s.fileSearch = fileSearchTool
-		s.registerTool(mcpServer, fileSearchTool.Definition(), s.handleFileSearch)
-		s.registerAtomicFileTools(mcpServer, shared.atomicFile)
-		if err := s.registerFileHistoryTools(mcpServer, fileService, shared.history); err != nil {
+
+		s.registerTool(fileSearchTool, 0)
+		s.registerAtomicFileTools(shared.atomicFile)
+		if err := s.registerFileHistoryTools(fileService, shared.history); err != nil {
 			return nil, err
 		}
 	} else if fileService != nil && !toolsSettings.FileIOEnabled {
@@ -404,29 +389,29 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init memory_before_turn tool")
 		}
-		s.memoryBeforeTurn = memoryBeforeTurnTool
-		s.registerTool(mcpServer, memoryBeforeTurnTool.Definition(), s.handleMemoryBeforeTurn)
+
+		s.registerTool(memoryBeforeTurnTool, 0)
 
 		memoryAfterTurnTool, err := tools.NewMemoryAfterTurnTool(memoryService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init memory_after_turn tool")
 		}
-		s.memoryAfterTurn = memoryAfterTurnTool
-		s.registerTool(mcpServer, memoryAfterTurnTool.Definition(), s.handleMemoryAfterTurn)
+
+		s.registerTool(memoryAfterTurnTool, 0)
 
 		memoryMaintenanceTool, err := tools.NewMemoryRunMaintenanceTool(memoryService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init memory_run_maintenance tool")
 		}
-		s.memoryRunMaintenance = memoryMaintenanceTool
-		s.registerTool(mcpServer, memoryMaintenanceTool.Definition(), s.handleMemoryRunMaintenance)
+
+		s.registerTool(memoryMaintenanceTool, 0)
 
 		memoryListTool, err := tools.NewMemoryListDirWithAbstractTool(memoryService)
 		if err != nil {
 			return nil, errors.Wrap(err, "init memory_list_dir_with_abstract tool")
 		}
-		s.memoryListDirWithAbstract = memoryListTool
-		s.registerTool(mcpServer, memoryListTool.Definition(), s.handleMemoryListDirWithAbstract)
+
+		s.registerTool(memoryListTool, 0)
 	} else if memoryService != nil && !toolsSettings.MemoryEnabled {
 		serverLogger.Info("memory tools disabled by configuration")
 	}
@@ -453,8 +438,8 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init mcp_pipe tool")
 		}
-		s.mcpPipe = pipeTool
-		s.registerTool(mcpServer, pipeTool.Definition(), s.handleMCPPipe)
+
+		s.registerTool(pipeTool, 0)
 	} else {
 		serverLogger.Info("mcp_pipe tool disabled by configuration")
 	}
@@ -472,17 +457,18 @@ func NewServer(
 		if err != nil {
 			return nil, errors.Wrap(err, "init find_tool tool")
 		}
-		s.findTool = findToolInstance
-		s.registerTool(mcpServer, findToolInstance.Definition(), s.handleFindTool)
+
+		s.registerTool(findToolInstance, oneapi.PriceFindTool)
 
 		// Collect all registered tool definitions (excluding find_tool itself)
 		// and provide them to the find_tool for indexing.
-		allTools := make([]mcp.Tool, 0, len(s.toolDefinitions))
-		for name, def := range s.toolDefinitions {
+		registered := s.sdk.ListTools()
+		allTools := make([]mcp.Tool, 0, len(registered))
+		for name, entry := range registered {
 			if name == "find_tool" {
 				continue
 			}
-			allTools = append(allTools, def)
+			allTools = append(allTools, entry.Tool)
 		}
 		findToolInstance.SetTools(allTools)
 	} else if toolsSettings.FindToolEnabled {

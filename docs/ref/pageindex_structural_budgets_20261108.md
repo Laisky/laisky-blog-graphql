@@ -3,8 +3,8 @@
 Checked: 2026-11-08, for issues #85 and #91. Measurements were taken locally on
 go1.27.3/linux-amd64 with the module versions pinned in `go.mod`
 (`github.com/yuin/goldmark v1.8.6`, `github.com/tiktoken-go/tokenizer v0.8.1`).
-Repository decisions are in
-[the operator manual §6.6](../manual/mcp_memory_plugins.md#66-structural-and-spending-limits).
+These measurements describe the implementation before
+[PageIndex retirement](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 ## Markdown parsing (goldmark)
 

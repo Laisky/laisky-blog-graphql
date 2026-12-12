@@ -1,11 +1,7 @@
 package mcp
 
 import (
-	"context"
-
 	errors "github.com/Laisky/errors/v2"
-	mcpgo "github.com/mark3labs/mcp-go/mcp"
-	srv "github.com/mark3labs/mcp-go/server"
 
 	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/files"
@@ -44,7 +40,7 @@ func WithUserRequestHoldManager(manager *userrequests.HoldManager) ServerOption 
 }
 
 // registerFileHistoryTools applies the same audit/billing wrapper and discovery registration as other tools.
-func (s *Server) registerFileHistoryTools(server *srv.MCPServer, writer mcpplugin.Plugin, reader files.HistoryReader) error {
+func (s *Server) registerFileHistoryTools(writer mcpplugin.Plugin, reader files.HistoryReader) error {
 	if reader == nil {
 		return nil
 	}
@@ -53,11 +49,7 @@ func (s *Server) registerFileHistoryTools(server *srv.MCPServer, writer mcpplugi
 		return errors.Wrap(err, "initialize file history tools")
 	}
 	for _, tool := range historyTools {
-		definition := tool.Definition()
-		execute := tool.Handle
-		s.registerTool(server, definition, func(ctx context.Context, request mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.executeToolHandler(ctx, request, definition.Name, 0, "file history is unavailable", execute)
-		})
+		s.registerTool(tool, 0)
 	}
 	return nil
 }
@@ -68,11 +60,8 @@ func WithAtomicFileService(service tools.AtomicFileService) ServerOption {
 	return func(shared *sharedServerServices) { shared.atomicFile = service }
 }
 
-func (s *Server) registerAtomicFileTools(server *srv.MCPServer, service tools.AtomicFileService) {
+func (s *Server) registerAtomicFileTools(service tools.AtomicFileService) {
 	for _, tool := range tools.NewFileAtomicTools(service) {
-		definition := tool.Definition()
-		s.registerTool(server, definition, func(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.executeToolHandler(ctx, req, definition.Name, 0, "atomic FileIO is unavailable", tool.Handle)
-		})
+		s.registerTool(tool, 0)
 	}
 }

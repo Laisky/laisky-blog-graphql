@@ -1,4 +1,3 @@
-# Phase 1 ships rag only; pageindex is added to the matrix when Phase 2 lands.
 name: eval-nightly
 
 # The historical name is retained; evaluation is now opt-in, not nightly or per-PR.
@@ -14,7 +13,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Phase 2 expands this to [rag, pageindex].
         plugin: [rag]
     steps:
       - name: Checkout

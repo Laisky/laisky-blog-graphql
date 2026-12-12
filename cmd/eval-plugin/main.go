@@ -60,7 +60,7 @@ type cliFlags struct {
 
 func parseFlags() cliFlags {
 	var c cliFlags
-	flag.StringVar(&c.plugin, "plugin", "", `Plugin name to evaluate ("rag" today; future: "pageindex"). Required.`)
+	flag.StringVar(&c.plugin, "plugin", "", `Plugin name to evaluate ("rag"). Required.`)
 	flag.StringVar(&c.golden, "golden", "tests/eval/golden", "Path to tests/eval/golden/.")
 	flag.StringVar(&c.out, "out", "", `Output directory. Default "docs/eval/runs/<short-sha>" auto-resolved when empty.`)
 	flag.StringVar(&c.suites, "suites", "retrieval,ops,redteam", "Comma-separated suites: retrieval,ragas,redteam,ops,public.")
@@ -198,7 +198,7 @@ func buildPlugin(name string) (mcpplugin.Plugin, string) {
 		_ = files.AuthContext{}
 		return newStubPlugin(name), " note=stub-plugin (no live storage; suites needing the file service render n/a)"
 	case mcpplugin.DefaultPluginPageIndex:
-		fmt.Fprintln(os.Stderr, "eval-plugin: pageindex plugin lands in Phase 2; not yet supported")
+		fmt.Fprintln(os.Stderr, "eval-plugin: pageindex is retired; rag is the supported memory backend")
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "eval-plugin: unknown plugin %q\n", name)

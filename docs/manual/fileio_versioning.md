@@ -63,8 +63,8 @@ is not an atomic directory transaction and does not cover new descendants.
 Malformed or empty version strings, numeric/null versions, invalid booleans,
 unsupported conditional backends, and contradictory conditions fail with
 `INVALID_ARGUMENT`; they never silently become blind writes. The native RAG
-adapter supports conditions; PageIndex is disabled
-([memory plugins §6](mcp_memory_plugins.md#6-pageindex-phase-2)). The
+adapter supports conditions. PageIndex is retired
+([memory plugins §6](mcp_memory_plugins.md#6-pageindex-retirement)). The
 MCP plugin manager resolves a supporting adapter before calling it. Third-party
 adapters must explicitly advertise and actually enforce the version-precondition
 capability. Missing mutation intent is `PRECONDITION_REQUIRED` with
@@ -176,8 +176,8 @@ Go callers can pass `WriteOpts{ExpectedVersion: read.Version}` or
 context produced by `WithFilePreconditions(ctx, auth, project, canonicalPath,
 operation, conditions)`. Always check its error. The context is scoped to the
 operation, authenticated tenant, project, canonical path, and system owner; use
-it only for that operation. Internal indexing reads and system-namespace
-(`SystemFS`) writes do not inherit a user-write precondition. The internal Service methods are
+it only for that operation. Internal indexing reads do not inherit a user-write
+precondition. The internal Service methods are
 imperative storage primitives, not an external legacy-client compatibility path.
 Public MCP and HTTP adapters always require conditions for mutations. Internal
 writes continue to advance revisions so stale external tokens are invalidated.
@@ -237,13 +237,15 @@ complete even while another transaction locks the file table exclusively.
 Initial schema privileges must permit table alteration, index/trigger/function
 creation and backfill updates. Startup does not grant privileges. Permission or
 connection errors do not masquerade as an absent checkpoint. An unknown newer
-schema version fails closed. Future schema changes must add an ordered numbered
-step, not repurpose a completed one or replay the whole baseline. Step 1 is the
-file baseline. Step 2 creates the `kv` table (`library/db/sql/kv`) and its
-`expire_at` index, which hold the index worker's encrypted credential envelopes;
-a database at step 1 runs only step 2. Manual schema
-drift with a retained marker is not automatically repaired by scanning all
-objects on every startup. No new service, scheduler, or CI is required.
+schema version fails closed. Step 1 installs the file baseline. Step 2 creates
+the `kv` table and its `expire_at` index for encrypted credential envelopes.
+Step 3 adds the outbox credential reference. A database at step 1 runs steps
+2 and 3. Fresh installations record step 3.
+
+Step 4 belonged to [PageIndex](mcp_memory_plugins.md#63-system-namespace).
+Startup accepts an existing step 4 marker and leaves all private data in place.
+The next schema change must use step 5. Startup does not repair manual schema
+drift when the completion marker remains intact.
 
 SQLite uses its own writer isolation and may return database busy/snapshot
 errors under simultaneous writers. It does not gain PostgreSQL advisory-lock
@@ -285,7 +287,7 @@ The former unsafe characterizations now assert rejection/integrity for lost
 updates, stale offsets, range mixing, lifecycle changes, ABA, and wire content.
 Tests also cover creation races, 24 same-token contenders, recomputed increments,
 rollback/cancellation, precision beyond 2^53, overflow, strict MCP arguments,
-real RAG/PageIndex routing, HTTP conditions, and migration backfill/idempotence.
+RAG routing, HTTP conditions and idempotent file revision backfill.
 The original positive append/mixed-write/namespace/quota histories are retained.
 The internal imperative-append test is not an external compatibility assertion.
 New regressions exercise missing conditions through real MCP/HTTP adapters;

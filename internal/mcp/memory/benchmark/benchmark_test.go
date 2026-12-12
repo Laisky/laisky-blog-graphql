@@ -169,25 +169,38 @@ func TestLoadDatasetAdapters(t *testing.T) {
 
 func TestMCPClientJSONTransport(t *testing.T) {
 	t.Parallel()
-	var calls atomic.Int64
+	var requests, calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		defer func() { _ = r.Body.Close() }()
 		if r.Method == http.MethodDelete {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		var request map[string]any
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-		method, _ := request["method"].(string)
-		if method == "notifications/initialized" {
+		var request struct {
+			ID     uint64
+			Method string
+			Params struct {
+				Arguments struct{ Plugin string }
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if request.Method == "notifications/initialized" {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(mcpSessionHeader, "session-1")
-		id := request["id"]
-		if method == "initialize" {
+		id := request.ID
+		if request.Method == "initialize" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": DefaultProtocolVersion}})
+			return
+		}
+		if request.Method != "tools/call" || request.Params.Arguments.Plugin != "rag" {
+			http.Error(w, "expected a tool call with canonical plugin name", http.StatusBadRequest)
 			return
 		}
 		calls.Add(1)
@@ -203,15 +216,18 @@ func TestMCPClientJSONTransport(t *testing.T) {
 
 	client, err := NewMCPClient(server.URL, "Bearer test", DefaultProtocolVersion, server.Client())
 	require.NoError(t, err)
-	payload, err := client.CallTool(context.Background(), "file_search", map[string]any{"query": "hello"})
+	_, err = NewMCPBackend(t.Context(), client, " PageIndex ")
+	require.ErrorContains(t, err, `unsupported memory plugin "pageindex"`)
+	require.Zero(t, requests.Load(), "a retired plugin must be rejected before session initialization")
+
+	backend, err := NewMCPBackend(t.Context(), client, " RaG ")
 	require.NoError(t, err)
-	var decoded struct {
-		Chunks []SearchHit `json:"chunks"`
-	}
-	require.NoError(t, json.Unmarshal(payload, &decoded))
-	require.Equal(t, "/a.md", decoded.Chunks[0].FilePath)
+	hits, err := backend.Search(t.Context(), "project", Query{Text: "hello"}, 1)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, "/a.md", hits[0].FilePath)
 	require.Equal(t, int64(1), calls.Load())
-	require.NoError(t, client.Close(context.Background()))
+	require.NoError(t, backend.Close(t.Context()))
 }
 
 func TestResponsesAnswerer(t *testing.T) {
@@ -234,8 +250,7 @@ func TestCurrentMemoryPluginsLocalBenchmark(t *testing.T) {
 	fixture := filepath.Join("..", "..", "..", "..", "tests", "eval", "memory_bench_smoke.jsonl")
 	dataset, err := LoadDataset(fixture, "canonical")
 	require.NoError(t, err)
-	for _, pluginName := range []string{"rag", "pageindex"} {
-		pluginName := pluginName
+	for _, pluginName := range []string{"rag", " RaG "} {
 		t.Run(pluginName, func(t *testing.T) {
 			backend, err := NewLocalPluginBackend(context.Background(), pluginName)
 			require.NoError(t, err)
@@ -328,4 +343,13 @@ func ExampleWriteScorecard() {
 	_ = output
 	fmt.Println(report.SchemaVersion)
 	// Output: mcp-memory-benchmark/v1
+}
+
+// TestLocalBackendRetiresPageIndex verifies the benchmark cannot still run the retired engine.
+func TestLocalBackendRetiresPageIndex(t *testing.T) {
+	b, err := NewLocalPluginBackend(t.Context(), " PageIndex ")
+	if b != nil {
+		require.NoError(t, b.Close(t.Context()))
+	}
+	require.ErrorContains(t, err, `unsupported local memory plugin "pageindex"`)
 }

@@ -58,13 +58,6 @@ func (s *Service) admitOrdinaryWrite(ctx context.Context, tx *sql.Tx, tenant, ow
 	if delta.bytes <= 0 && delta.files <= 0 {
 		return nil
 	}
-	if scope, ok := ctx.Value(pageIndexScopeKey{}).(pageIndexScope); ok && owner == PageIndexSystemOwner && tenant == pageIndexStorageIdentity {
-		before, err := s.readPageIndexTenantUsage(ctx, tx, scope.tenant)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		return admitUsage(before, tenantUsage{bytes: before.bytes + delta.bytes, files: before.files + delta.files}, s.pageIndexLimit)
-	}
 	before, err := s.readTenantUsage(ctx, tx, tenant, owner)
 	if err != nil {
 		return errors.WithStack(err)

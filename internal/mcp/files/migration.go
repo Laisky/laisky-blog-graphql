@@ -47,9 +47,6 @@ func migrateFileSchema(ctx context.Context, db *sql.Tx, logger logSDK.Logger, is
 			return errors.WithStack(err)
 		}
 	}
-	if from < 4 {
-		return migratePageIndexTenants(ctx, db, isPostgres)
-	}
 	return nil
 }
 

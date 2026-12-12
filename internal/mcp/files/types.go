@@ -117,7 +117,7 @@ type WriteOpts struct {
 	// SkipRAGIndex suppresses index-job enqueue for this write so the row never
 	// flows through the RAG chunking/embedding pipeline.
 	SkipRAGIndex bool
-	// SystemOwner is populated by SystemFS only; user paths leave it empty.
+	// SystemOwner scopes internal writes to a storage namespace. User writes leave it empty.
 	SystemOwner string
 	// ExpectedVersion requires the exact file incarnation and revision read by the caller.
 	ExpectedVersion string

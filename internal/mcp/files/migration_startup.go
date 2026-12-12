@@ -14,8 +14,12 @@ import (
 
 // fileSchemaVersion is a durable checkpoint, not a process-local cache. Add a
 // new numbered step when changing the schema; never repurpose a recorded step.
-// Step 1 is the file baseline; step 2 adds the credential envelope kv table.
-const fileSchemaVersion int64 = 4
+// Step 3 added the credential reference to the indexing outbox.
+const fileSchemaVersion int64 = 3
+
+// Version 4 only added retired PageIndex metadata. Accept existing ledgers
+// without claiming that new databases ran that step. The next step must be 5.
+const maxSupportedFileSchemaVersion = max(fileSchemaVersion, 4)
 
 const fileMigrationVersionQuery = `SELECT version FROM mcp_file_schema_migrations ORDER BY version DESC LIMIT 1`
 
@@ -99,8 +103,8 @@ func runFileMigrations(ctx context.Context, db *sql.DB, isPostgres bool, apply f
 	if err != nil {
 		return err
 	}
-	if version > fileSchemaVersion {
-		return validateFileSchemaVersion(version)
+	if err := validateFileSchemaVersion(version); err != nil {
+		return err
 	}
 	if version < fileSchemaVersion {
 		if err := apply(tx, version); err != nil {
@@ -157,8 +161,8 @@ func missingFileMigrationLedger(err error) bool {
 }
 
 func validateFileSchemaVersion(version int64) error {
-	if version > fileSchemaVersion {
-		return errors.Errorf("file schema version %d is newer than supported version %d", version, fileSchemaVersion)
+	if version > maxSupportedFileSchemaVersion {
+		return errors.Errorf("file schema version %d is newer than supported version %d", version, maxSupportedFileSchemaVersion)
 	}
 	return nil
 }

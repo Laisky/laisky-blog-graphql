@@ -135,11 +135,8 @@ chunk. Key architecture points (full contract:
   `SUMMARY_REFRESH` job (states `pending|processing|waiting_auth|done|failed`) that
   upgrades the summary once an authenticated operation supplies a credential. A
   platform key is never substituted.
-- PageIndex is disabled (2026-11-27; see
-  [../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-phase-2)),
-  so the server runs no PageIndex summary producer and the transactional
-  `PublishPluginSummaryAndState` publisher was removed. The `pageindex` value of
-  `summary_source` remains for rows written by earlier releases.
+- RAG is the only summary producer. Existing rows retain the `pageindex` value of
+  `summary_source` after [PageIndex retirement](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 - Summary text is response metadata only: it is excluded from embeddings, lexical
   tokens, rerank input, and scoring, and is redacted from logs and call audits.
 
@@ -594,7 +591,6 @@ cross-project moves; every memory plugin's `Rename` receives the same `RenameReq
   APIs were removed when PageIndex was disabled (2026-11-27). Any extension change the path rules allow
   (for example `.txt -> .md`, `.md -> .pdf`, `.md -> .txt`) is accepted, and the bytes are never converted.
   RAG index jobs follow step 9 below. Stored `system_owner='pageindex'` rows are left in place.
-- The dormant `pageindex` package, kept for offline tooling only, forwards `Rename` to the same service call.
 
 Path remap rule:
 
