@@ -59,6 +59,17 @@ If no tool dependencies are met the server skips MCP initialisation.
 | `mcp_pipe`         | No additional infrastructure dependencies. It is enabled/disabled via `settings.mcp.tools.mcp_pipe.enabled` and can call only tools that are enabled and configured.  |
 | `file_*` and RAG memory | Only the binary and the `settings.db.mcp.*` PostgreSQL database with the pgvector extension, which the FileIO startup migration requires even when indexing is lexical only; Redis is not used. The index worker receives the caller's key as an encrypted, expiring envelope in the `kv` table, created by the FileIO startup migration. Semantic indexing also needs `settings.mcp.tools.memory.plugins.rag.security.encryption_keks`; without it, files are indexed lexically. |
 
+### Startup with the MCP database
+
+`settings.db.mcp` is either absent (every field empty) or complete. When it is absent, the database-backed tools are not offered and the server starts without them. When any field is set, `addr`, `db` and `user` must all be non-empty strings; `pwd` may be empty for passwordless (trust or peer) authentication. A partial group is a configuration error that names the missing keys, never their values.
+
+A configured database must come up before the server serves traffic:
+
+- **Connection.** Startup pings PostgreSQL up to 7 times within about 25 s, retrying refused connections, timeouts and DNS lookup failures (a Compose service name resolves only once its container is running). Wrong credentials, a missing database and other server errors fail at once.
+- **Required services.** `ask_user`, `get_user_request` and the call log are always required. FileIO is required while `settings.mcp.tools.file_io.enabled` (default `true`) or `settings.mcp.tools.memory.enabled` is on, memory while the memory tool is on, and `extract_key_info` while it is enabled. A required service that cannot initialize (for example a failed migration, or FileIO without pgvector) stops startup with an error naming the service, so a supervisor restarts it instead of serving a partial tool catalog. Background workers start only after every required service is ready.
+- **Explicit opt-outs.** A service whose tool is explicitly disabled keeps the earlier behavior: its failure is logged at WARN and the rest starts. Image attachments for `get_user_request` are always optional, because they depend on object storage rather than PostgreSQL.
+- **Shutdown.** Background sweeps finish within about 5 s of shutdown, and a call-log write within 5 s, so a stalled database cannot hold the process past its stop grace period.
+
 ## Authentication Model
 
 > **Upgrade note (PR #95).** A key is a tenant only while one-api accepts it. Keys that are unknown, revoked, expired, disabled, quota-exhausted or subnet-restricted now get `401` on every entrypoint, including the free file, memory and user-request tools, and their stored data is unreachable until the key is active again (the data itself is kept, under the same key hash). Clients that read files or request history with a depleted key must top it up first. This is a deliberate security policy, recorded with its rationale and revisit triggers in [`docs/requirements/mcp_credential_policy.md`](../requirements/mcp_credential_policy.md); the design is [`docs/arch/mcp_auth.md`](../arch/mcp_auth.md).
@@ -707,7 +718,8 @@ mutation {
 
 | Symptom                                | Possible Cause                                                                                  | Remedy                                                                                                              |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `ask_user tool is not available`       | PostgreSQL connection could not be opened, or configuration missing.                            | Verify `settings.db.mcp.*` values and database connectivity.                                                        |
+| `ask_user tool is not available`       | `settings.db.mcp` is not configured.                                                            | Configure `settings.db.mcp.*`; a configured database that cannot be reached now stops startup instead.             |
+| Startup fails with `initialize <service> service` | A required MCP service could not initialize against the configured database.         | Fix the cause in the error (permissions, pgvector, a conflicting table), or disable that tool explicitly.           |
 | `web search is not configured`         | No web search engines enabled, or required credentials missing.                                 | Configure an engine under `settings.websearch.engines` (e.g. supply Google `api_key`/`cx` and set `enabled: true`). |
 | Repeated `billing check failed` errors | External OneAPI billing request rejected.                                                       | Confirm the bearer token has sufficient quota or check OneAPI service health.                                       |
 | `401` with `error="invalid_token"`     | one-api does not accept the key: unknown, revoked, expired, disabled, quota-exhausted or subnet-restricted. | Use an active one-api key with remaining quota; see [Credential Validation](#credential-validation).               |

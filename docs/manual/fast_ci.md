@@ -25,8 +25,9 @@ the named unit tests listed in `.scripts/fast_ci_tests.json`, covering `cmd`,
 `internal/web/blog/service`, `internal/web/blog/oneapi`, `internal/web/blog/controller`,
 `internal/mcp/imageproc`, `internal/mcp/storage`, `internal/mcp/tools`,
 `internal/web/arweave/controller`, `internal/web/general/controller`, `library/search/firecrawl`,
-`library/search/bing`, `library/memlimit`, `internal/mcp/files`, `internal/mcp/memory/plugin`
-and `internal/mcp/memory/plugins/pageindex`. The MCP ingress
+`library/search/bing`, `library/memlimit`, `internal/mcp/files`, `internal/mcp/memory/plugin`,
+`internal/mcp/memory/plugins/pageindex`, `library/db/postgres` and
+`internal/mcp/calllog`. The MCP ingress
 selections cover API key validation at every entrypoint (transport, console APIs,
 ask_user console, GraphQL shared fields), caching, flood bounds, outage
 fail-closed behavior, production wiring, the prod-mode refusal of disabled

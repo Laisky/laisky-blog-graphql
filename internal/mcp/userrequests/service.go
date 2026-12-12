@@ -555,7 +555,7 @@ func (s *Service) StartRetentionWorker(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				sweepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute) //nolint:contextcheck // detached context for background sweep
+				sweepCtx, cancel := detachedPassContext(ctx, time.Minute)
 				if err := s.pruneExpired(sweepCtx); err != nil {
 					s.log().Error("prune expired user requests", zap.Error(err))
 				}

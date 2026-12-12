@@ -135,6 +135,9 @@ const (
 	sortFieldDuration  = "duration"
 )
 
+// callLogWriteTimeout bounds one audit insert that has outlived its request.
+const callLogWriteTimeout = 5 * time.Second
+
 // NewService constructs a Service backed by the supplied PostgreSQL connection.
 func NewService(db DB, logger logSDK.Logger, clock Clock) (*Service, error) {
 	if db == nil {
@@ -218,8 +221,11 @@ func (s *Service) Record(ctx context.Context, input RecordInput) error {
 		UpdatedAt:      s.clock(),
 	}
 
-	// Use a detached context to ensure logging completes even if the request is canceled.
-	ctx = context.WithoutCancel(ctx)
+	// Detach from the request so a client that disconnects still leaves its
+	// audit row, but bound the write: pgxpool.Close waits for every acquired
+	// connection, so an unbounded write stalled on a lock would block shutdown.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLogWriteTimeout)
+	defer cancel()
 	_, err = s.db.Exec(ctx, `
 		INSERT INTO mcp_call_logs (
 			id, tool_name, api_key_hash, key_prefix, status, cost, cost_unit,
