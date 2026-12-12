@@ -103,7 +103,7 @@ func NewMCPBackend(ctx context.Context, client *MCPClient, plugin string) (*MCPB
 	if client == nil {
 		return nil, errors.New("MCP client is nil")
 	}
-	plugin = strings.ToLower(strings.TrimSpace(plugin))
+	plugin = mcpplugin.NormalizeName(plugin)
 	if plugin != mcpplugin.DefaultPluginRAG {
 		return nil, errors.Errorf("unsupported memory plugin %q", plugin)
 	}
@@ -182,7 +182,7 @@ type localPluginBackend struct {
 // External model calls are disabled: RAG uses the service's lexical/raw fallback. This mode is for reproducible CI and local
 // regression smoke tests, not a substitute for the scheduled deployed benchmark.
 func NewLocalPluginBackend(ctx context.Context, pluginName string) (Backend, error) {
-	pluginName = strings.ToLower(strings.TrimSpace(pluginName))
+	pluginName = mcpplugin.NormalizeName(pluginName)
 	if pluginName != mcpplugin.DefaultPluginRAG {
 		return nil, errors.Errorf("unsupported local memory plugin %q", pluginName)
 	}
