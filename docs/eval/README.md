@@ -126,33 +126,10 @@ production uses; no harness-side change is required. If the new plugin needs a f
 `internal/mcp/memory/conformance/eval/testdata/<plugin>/` and reference it from the
 plugin's own driver in `cmd/eval-plugin/main.go`.
 
-## 7.1 Pageindex evaluation
+## 7.1 Historical PageIndex scores
 
-`pageindex_plugin` ships in Phase 2 and is gated on `OPENAI_API_KEY` (the production
-client also reads `OPENAI_BASE_URL` if a non-default endpoint is required). When the
-key is configured and the bbolt cache parent directory is writable, drive the
-harness with:
-
-```bash
-OPENAI_API_KEY=sk-... \
-  go run ./cmd/eval-plugin --plugin=pageindex --suites=redteam \
-    --out=docs/eval/baseline_v1
-```
-
-Required inputs:
-
-| Input                     | Notes                                                                                         |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `OPENAI_API_KEY`          | Drives indexing + retrieval LLM calls. Without it the plugin is unregistered (§6.1).          |
-| Writable bbolt cache path | `settings.mcp.tools.memory.plugins.pageindex.indexer.cache.path`; default `/var/lib/laisky/`. |
-| `tests/eval/golden/`      | LFS-backed datasets. Until they land, every retrieval/RAGAS/public cell renders `n/a`.        |
-
-Driver status: as of this wave, `cmd/eval-plugin` accepts `--plugin=pageindex` only
-once the production DI graph wires a real plugin construction (the rag path uses a
-stub for the same reason). The Phase-2 placeholder scorecard at
-[baseline_v1/pageindex_plugin_scorecard.md](baseline_v1/pageindex_plugin_scorecard.md)
-holds the row until then. The full enablement story is in the manual at
-[../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-phase-2).
+PageIndex is retired and no longer runnable. Earlier measurements are archived
+in the [baseline directory](baselines/local/pageindex/); new runs use RAG only.
 
 ## 8. References
 

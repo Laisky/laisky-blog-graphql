@@ -652,45 +652,13 @@ the full design (`pageindex_plugin`, `SystemFS`, eval harness, rollout phases) i
 
 ## MCP Memory Plugins (Phase 2 / Phase 3)
 
-**PageIndex is disabled (maintainer decision, 2026-11-27).** The API server never
-constructs, registers or starts `pageindex_plugin`, even when
-`settings.mcp.tools.memory.plugins.pageindex.*` is set; a stale block is ignored with one
-startup WARN, and a stale `default_plugin: pageindex` resolves to `rag` with a startup WARN.
-An explicit `pageindex` selection (MCP `plugin` argument, GraphQL `MemoryPlugin.PAGEINDEX`)
-returns `INVALID_ARGUMENT` with `available_plugins`; the enum values stay for wire
-compatibility only. FileIO writes, deletes and renames never depend on a search index:
-the PageIndex-only transactional state APIs (`AtomicSystemFS`,
-`PublishPluginSummaryAndState`, `DeleteWithSystemState`, `RenameWithState`,
-`RenameStateHook`, `SystemStateTx`, `SystemStateMutator`) were removed. Stored
-`system_owner='pageindex'` rows are left in place. The package below remains only for
-offline tooling (`internal/mcp/memory/benchmark`, `cmd/memory-bench`, `cmd/eval-plugin`);
-its `Write`/`Delete` are plain, non-transactional calls and its `Rename` forwards to
-FileIO. Operator details: [../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-phase-2).
-
-`pageindex_plugin` lives at `internal/mcp/memory/plugins/pageindex/`. The package
-splits responsibilities across `indexer.go` (orchestrator + budget + retry +
-progress channel), `pipeline_pdf.go` and `pipeline_markdown.go` (per-format
-extraction + node generation), `prompts.go` (the 13 ported PageIndex prompts +
-golden fixtures in `prompts_golden_test.go`), `cache.go` (bbolt-backed response
-cache keyed by content hash + model), `llm.go` (Responses-API client with retry),
-`search_loop.go` (tree-reasoning search with `tree_query.*` budget), and `tree.go`
-(node serialization and traversal). `settings.go` carries the YAML defaults with
-exact key paths under `settings.mcp.tools.memory.plugins.pageindex.*`. Every upstream
-call passes `llm_gate.go`, which reserves its input estimate and an output allowance
-(sent as `max_output_tokens`) against the run's absolute budget (`budget.go`,
-`limits.go`) and the rolling per-tenant and global `SpendGovernor`
-(`spend_governor.go`, strict sliding windows kept as per-slot ledgers), and settles
-each request at completion; `search_fallback.go` answers a candidate the planner
-could not plan from the sections matching the query terms; `markdown_structure.go` keeps Markdown heading extraction
-linear (manual §6.6).
-
-The Phase-2 foundation threads `system_owner` through `internal/mcp/files/`. A
-non-empty `system_owner` opts a row out of the user namespace; the column is
-covered by the existing predicate audits referenced in [`docs/proposals/mcp_memory_plugin_manager.md` §2.8](../proposals/mcp_memory_plugin_manager.md#28-the-systemfs-interface).
-`SystemFS` is the plain Read/Write/Delete/List handle for one system owner
-(no project, no API-key auth scope); the dormant pageindex package uses it for tree JSON. The
-companion `WriteOpts.SkipRAGIndex` write option suppresses pgvector + BM25
-indexing for system rows so they do not pollute user search.
+**PageIndex is retired.** RAG is the only supported engine. Legacy settings
+are still ignored with a startup warning; a legacy default resolves to RAG.
+Selecting PageIndex explicitly through MCP or GraphQL preserves the existing
+`INVALID_ARGUMENT` response. Legacy `system_owner='pageindex'` rows and the
+historical database migration remain intact, and the owner predicates still
+keep those rows out of the user namespace. See the
+[operator manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 The Phase-3 shadow-replay subsystem (live/shadow wrapper, mutation replay, JSONL
 recorder, win-rate scorer and `cmd/promote-pageindex`) is removed: both plugins share

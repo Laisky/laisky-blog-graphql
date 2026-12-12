@@ -16,7 +16,7 @@ implementation:
       - cmd/eval-plugin/main.go
       - docs/eval/baseline_v1/
   phase_2:
-    status: shipped # PageIndex disabled 2026-11-27; see the status note below
+    status: retired # superseded by the current operator manual
     paths:
       - internal/mcp/files/{migration.go,system_fs.go,system_owner.go,types.go,service_*.go}
       - internal/mcp/memory/plugins/pageindex/ # dormant; pure Go; offline tooling only
@@ -36,7 +36,10 @@ forbidden_under_v1:
 
 # MCP Memory Plugin Manager — Change Manual
 
-> **Status update (2026-11-27, maintainer decision): PageIndex is disabled.** RAG is the
+> **Retirement:** PageIndex implementation and offline tooling have been removed.
+> The design below is historical. See the [current operator manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
+>
+> **Status update (2026-11-27, historical): PageIndex is disabled.** RAG is the
 > default and only supported memory backend. The API server never constructs, registers
 > or starts `pageindex_plugin`, whatever `settings.mcp.tools.memory.plugins.pageindex.*`
 > (including `llm.api_key`) holds; a stale block is ignored with one startup warning. A
@@ -55,7 +58,7 @@ forbidden_under_v1:
 > design below is kept as a record; where it describes PageIndex as enabled by
 > `llm.api_key`, selectable at runtime, or updated inside FileIO transactions, this note
 > wins. Operator guidance:
-> [../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-phase-2).
+> [../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 ## 0. Decision (v1 runtime)
 

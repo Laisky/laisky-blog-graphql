@@ -12,9 +12,7 @@ import (
 
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/files"
 	mcpplugin "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory/plugin"
-	pageindexplugin "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory/plugins/pageindex"
 	ragplugin "github.com/Laisky/laisky-blog-graphql/internal/mcp/memory/plugins/rag"
-	"github.com/Laisky/laisky-blog-graphql/library/log"
 )
 
 // Backend is the minimal production-shaped surface measured by Runner.
@@ -106,7 +104,7 @@ func NewMCPBackend(ctx context.Context, client *MCPClient, plugin string) (*MCPB
 		return nil, errors.New("MCP client is nil")
 	}
 	plugin = strings.ToLower(strings.TrimSpace(plugin))
-	if plugin != mcpplugin.DefaultPluginRAG && plugin != mcpplugin.DefaultPluginPageIndex {
+	if plugin != mcpplugin.DefaultPluginRAG {
 		return nil, errors.Errorf("unsupported memory plugin %q", plugin)
 	}
 	if err := client.Initialize(ctx); err != nil {
@@ -181,11 +179,13 @@ type localPluginBackend struct {
 }
 
 // NewLocalPluginBackend constructs the current production plugin against an isolated SQLite file service.
-// External model calls are disabled: RAG uses the service's lexical/raw fallback, while PageIndex uses
-// the real indexer/search loop with a deterministic StubLLM. This mode is for reproducible CI and local
+// External model calls are disabled: RAG uses the service's lexical/raw fallback. This mode is for reproducible CI and local
 // regression smoke tests, not a substitute for the scheduled deployed benchmark.
 func NewLocalPluginBackend(ctx context.Context, pluginName string) (Backend, error) {
 	pluginName = strings.ToLower(strings.TrimSpace(pluginName))
+	if pluginName != mcpplugin.DefaultPluginRAG {
+		return nil, errors.Errorf("unsupported local memory plugin %q", pluginName)
+	}
 	dsn := fmt.Sprintf("file:memory-benchmark-%d?mode=memory&cache=shared&_foreign_keys=on", time.Now().UnixNano())
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -210,15 +210,7 @@ func NewLocalPluginBackend(ctx context.Context, pluginName string) (Backend, err
 		UserIdentity: "user:memory-benchmark-local",
 	}
 
-	var plugin mcpplugin.Plugin
-	switch pluginName {
-	case mcpplugin.DefaultPluginRAG:
-		plugin, err = ragplugin.New(fileService)
-	case mcpplugin.DefaultPluginPageIndex:
-		plugin, err = newLocalPageIndex(ctx, fileService)
-	default:
-		err = errors.Errorf("unsupported local memory plugin %q", pluginName)
-	}
+	plugin, err := ragplugin.New(fileService)
 	if err != nil {
 		_ = db.Close()
 		return nil, errors.WithStack(err)
@@ -239,56 +231,6 @@ func (b *localPluginBackend) Close(ctx context.Context) error {
 		return pluginErr
 	}
 	return errors.WithStack(dbErr)
-}
-
-func newLocalPageIndex(ctx context.Context, fileService *files.Service) (mcpplugin.Plugin, error) {
-	systemFS, err := fileService.SystemNamespace("pageindex")
-	if err != nil {
-		return nil, errors.Wrap(err, "construct pageindex system namespace")
-	}
-	settings := pageindexplugin.Settings{
-		Indexer: pageindexplugin.IndexerSettings{
-			TimeoutIndex: 30 * time.Second, TimeoutQuery: 5 * time.Second, MaxConcurrency: 2,
-			Retry: pageindexplugin.RetrySettings{MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond},
-			Cache: pageindexplugin.CacheSettings{Enabled: false},
-		},
-		LLM: pageindexplugin.LLMSettings{
-			IndexingModel: "gpt-5.4-mini", RetrieveModel: "gpt-5.4-mini",
-		},
-		Algo: pageindexplugin.AlgoSettings{
-			TocCheckPageNum: 20, MaxPageNumEachNode: 10, MaxTokenNumEachNode: 20_000,
-			GenerateNodeSummary: false, GenerateDocDescription: false,
-		},
-		TreeQuery: pageindexplugin.TreeQuerySettings{MaxSteps: 16, MaxTokens: 20_000, CandidateDocs: 16},
-		PDF:       pageindexplugin.PDFSettings{TextParser: "pdfcpu", OutlineParser: "pdfcpu"},
-		// The benchmark's deterministic stub costs nothing, so the rolling spend
-		// budgets are raised far above any dataset: a refusal would change the
-		// retrieval being measured and make results depend on dataset size.
-		Limits: pageindexplugin.LimitsSettings{
-			TenantLLMCallsPerWindow: 1 << 40, TenantTokensPerWindow: 1 << 50,
-			GlobalLLMCallsPerWindow: 1 << 40, GlobalTokensPerWindow: 1 << 50,
-		},
-	}
-	tokenizer, err := pageindexplugin.NewTokenizer(settings.LLM.IndexingModel)
-	if err != nil {
-		return nil, errors.Wrap(err, "construct pageindex tokenizer")
-	}
-	llm := pageindexplugin.NewStubLLM()
-	llm.SetDefault(&pageindexplugin.Response{
-		Text:  `{"ranges":[{"start":1,"end":1000,"reason":"deterministic benchmark traversal"}]}`,
-		Usage: pageindexplugin.Usage{InputTokens: 1, OutputTokens: 1, TotalTokens: 2},
-	})
-	plugin, err := pageindexplugin.New(pageindexplugin.PluginDeps{
-		UserFS: fileService, SystemFS: systemFS, Settings: settings, LLM: llm, Tokenizer: tokenizer,
-		Logger: log.Logger.Named("memory_benchmark_pageindex"),
-	})
-	if err != nil {
-		return nil, errors.Wrap(err, "construct pageindex plugin")
-	}
-	if err := plugin.Start(ctx); err != nil {
-		return nil, errors.Wrap(err, "start pageindex plugin")
-	}
-	return plugin, nil
 }
 
 func localFileSettings() files.Settings {

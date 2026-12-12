@@ -234,7 +234,7 @@ func TestCurrentMemoryPluginsLocalBenchmark(t *testing.T) {
 	fixture := filepath.Join("..", "..", "..", "..", "tests", "eval", "memory_bench_smoke.jsonl")
 	dataset, err := LoadDataset(fixture, "canonical")
 	require.NoError(t, err)
-	for _, pluginName := range []string{"rag", "pageindex"} {
+	for _, pluginName := range []string{"rag"} {
 		pluginName := pluginName
 		t.Run(pluginName, func(t *testing.T) {
 			backend, err := NewLocalPluginBackend(context.Background(), pluginName)
@@ -328,4 +328,13 @@ func ExampleWriteScorecard() {
 	_ = output
 	fmt.Println(report.SchemaVersion)
 	// Output: mcp-memory-benchmark/v1
+}
+
+// TestLocalBackendRetiresPageIndex verifies the benchmark cannot still run the retired engine.
+func TestLocalBackendRetiresPageIndex(t *testing.T) {
+	b, err := NewLocalPluginBackend(t.Context(), " PageIndex ")
+	if b != nil {
+		require.NoError(t, b.Close(t.Context()))
+	}
+	require.ErrorContains(t, err, "unsupported local memory plugin")
 }

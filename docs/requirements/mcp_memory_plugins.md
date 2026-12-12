@@ -111,15 +111,13 @@ Each `FR-*` lists its mapped acceptance criterion from
   `INVALID_ARGUMENT` with the message
   `pageindex plugin is disabled; rag is the supported memory backend` and
   `available_plugins` (e.g. `["rag"]`). Stored `system_owner='pageindex'` rows are left
-  in place; nothing purges or rebuilds them. The package
-  `internal/mcp/memory/plugins/pageindex` remains for offline tooling only.
+  in place; nothing purges or rebuilds them. The retired implementation and offline tooling are removed.
   _Acceptance:_ operator manual §6.
 - **FR-18 — FileIO mutations never depend on a search index.** `file_write`,
   `file_delete` and `file_rename` (including cross-project `target_project` moves) do no
   PageIndex catalog, tree, model or state work and run no system-state hook. A rename the
   path rules allow is never refused for indexing reasons (for example `.txt -> .md`,
-  `.md -> .pdf`, `.md -> .txt`). RAG keeps its index-job (outbox) behavior. `SystemFS`
-  and the `system_owner = ?` predicates remain. _Acceptance:_ operator manual §6.2.
+  `.md -> .pdf`, `.md -> .txt`). RAG keeps its index-job (outbox) behavior. The `system_owner = ?` predicates remain. _Acceptance:_ operator manual §6.2.
 
 ## 5. Quality requirements
 

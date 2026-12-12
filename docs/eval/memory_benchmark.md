@@ -1,6 +1,6 @@
 # MCP Memory Quantitative Benchmark
 
-This runbook evaluates the current `rag` and `pageindex` plugins with one shared
+This runbook evaluates the supported `rag` backend with the existing
 scorecard. It complements `cmd/eval-plugin`: the older command is useful for
 conformance and RAGAS-oriented metric tests, while `cmd/memory-bench` performs corpus
 write, index-readiness, retrieval, optional answer generation, artifact creation, and
@@ -34,18 +34,10 @@ go run ./cmd/memory-bench \
   --out=docs/eval/runs/live/rag
 ```
 
-Run the same command with `--plugin=pageindex` and otherwise identical settings for a
-fair comparison.
-
 ### Local current-plugin smoke — deterministic, opt-in
 
-This mode constructs the real Go plugins against an isolated SQLite-backed file
-service:
-
-- RAG uses `plugins/rag.Plugin` and the production file service's lexical/raw fallback;
-- PageIndex uses `plugins/pageindex.Plugin`, the real Markdown indexer, private
-  `SystemFS`, tree persistence, and search loop; external model variance is removed by
-  injecting the repository's deterministic `StubLLM`.
+This mode constructs the production RAG plugin against an isolated
+SQLite-backed FileIO service with lexical/raw fallback.
 
 ```bash
 make memory-bench-current
@@ -66,25 +58,11 @@ go run ./cmd/memory-bench \
   --repetitions=3 \
   --seed=42 \
   --out=docs/eval/runs/local/rag
-
-go run ./cmd/memory-bench \
-  --backend=local \
-  --plugin=pageindex \
-  --dataset=tests/eval/memory_bench_smoke.jsonl \
-  --format=canonical \
-  --top-k=5 \
-  --min-score=0.20 \
-  --concurrency=1 \
-  --warmup=1 \
-  --repetitions=3 \
-  --seed=42 \
-  --out=docs/eval/runs/local/pageindex
 ```
 
 Local quality results are valid regression evidence for the exact deterministic
 fixture. Local latency is diagnostic only and must not be compared with production
-SLOs. PageIndex's local `StubLLM` makes tree traversal reproducible; it does not model
-the quality or latency of the production reasoning model.
+SLOs. Archived PageIndex scores remain historical and cannot be regenerated on the current branch.
 
 ## What is measured
 
@@ -185,10 +163,10 @@ Each question receives an isolated path prefix. History sessions become document
 ```bash
 go run ./cmd/memory-bench \
   --backend=mcp \
-  --plugin=pageindex \
+  --plugin=rag \
   --dataset=/data/locomo10.json \
   --format=locomo \
-  --out=docs/eval/runs/locomo/pageindex
+  --out=docs/eval/runs/locomo/rag
 ```
 
 Each conversation session becomes a Markdown document. Evidence dialog IDs are mapped
@@ -272,7 +250,7 @@ Benchmark commands, datasets, comparison thresholds, and baselines are unchanged
 
 | Workflow | Manual behavior |
 |---|---|
-| `memory-benchmark.yml` | Runs its existing unit/race/coverage/vet job and local RAG/PageIndex regression gates. Deployed MCP jobs run only when `run_live=true` (default: false). |
+| `memory-benchmark.yml` | Runs its existing unit/race/coverage/vet job and the local RAG regression gate. Deployed MCP jobs run only when `run_live=true` (default: false). |
 | `memory-benchmark-results.yml` | Runs both local plugins and uploads exact reports. Leave `pr_number` blank for artifacts only; set it to publish to that PR. |
 | `memory-benchmark-capture.yml` | Retains its existing manual capture/commit behavior. Replacing existing baselines still requires `replace_baselines=true`. |
 | `eval-nightly.yml` | Runs the existing evaluation harness manually and uploads scorecards. The filename/name is historical; there is no nightly schedule or automatic PR comment. |
