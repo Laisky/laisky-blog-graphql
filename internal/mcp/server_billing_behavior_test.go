@@ -145,32 +145,16 @@ func mustBehaviorFileToolsServer(t *testing.T, svc *behaviorFileService, billing
 	fileSearchTool, err := tools.NewFileSearchTool(svc)
 	require.NoError(t, err)
 
-	return &Server{
+	s := &Server{
 		logger:          log.Logger,
 		billingReporter: billingReporter.Check,
-		fileStat:        fileStatTool,
-		fileRead:        fileReadTool,
-		fileWrite:       fileWriteTool,
-		fileDelete:      fileDeleteTool,
-		fileRename:      fileRenameTool,
-		fileList:        fileListTool,
-		fileSearch:      fileSearchTool,
+		sdk:             srv.NewMCPServer("billing-test", "1"),
 		toolHandlers:    make(map[string]srv.ToolHandlerFunc),
 	}
-}
-
-func registerBehaviorToolHandlers(s *Server) {
-	s.toolHandlers["web_search"] = s.handleWebSearch
-	s.toolHandlers["file_stat"] = s.handleFileStat
-	s.toolHandlers["file_read"] = s.handleFileRead
-	s.toolHandlers["file_write"] = s.handleFileWrite
-	s.toolHandlers["file_delete"] = s.handleFileDelete
-	s.toolHandlers["file_rename"] = s.handleFileRename
-	s.toolHandlers["file_list"] = s.handleFileList
-	s.toolHandlers["file_search"] = s.handleFileSearch
-	if s.mcpPipe != nil {
-		s.toolHandlers["mcp_pipe"] = s.handleMCPPipe
+	for _, tool := range []tools.Tool{fileStatTool, fileReadTool, fileWriteTool, fileDeleteTool, fileRenameTool, fileListTool, fileSearchTool} {
+		s.registerTool(tool, 0)
 	}
+	return s
 }
 
 func behaviorPipeInvoker(s *Server) tools.PipeInvoker {
@@ -196,71 +180,50 @@ func TestAllConfiguredFileIOHandlersReportZeroCostBilling(t *testing.T) {
 		name       string
 		reason     string
 		serviceKey string
-		handler    func(*Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
-		args       map[string]any
+
+		args map[string]any
 	}{
 		{
 			name:       "file_stat",
 			reason:     "file_stat",
 			serviceKey: "stat",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileStat
-			},
-			args: map[string]any{"project": "graphql", "path": "/a.txt"},
+			args:       map[string]any{"project": "graphql", "path": "/a.txt"},
 		},
 		{
 			name:       "file_read",
 			reason:     "file_read",
 			serviceKey: "read",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileRead
-			},
-			args: map[string]any{"project": "graphql", "path": "/a.txt"},
+			args:       map[string]any{"project": "graphql", "path": "/a.txt"},
 		},
 		{
 			name:       "file_write",
 			reason:     "file_write",
 			serviceKey: "write",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileWrite
-			},
-			args: map[string]any{"project": "graphql", "path": "/a.txt", "content": "hello", "mode": "APPEND", "expected_version": "00000000000000000000000000000001:1"},
+			args:       map[string]any{"project": "graphql", "path": "/a.txt", "content": "hello", "mode": "APPEND", "expected_version": "00000000000000000000000000000001:1"},
 		},
 		{
 			name:       "file_delete",
 			reason:     "file_delete",
 			serviceKey: "delete",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileDelete
-			},
-			args: map[string]any{"project": "graphql", "path": "/a.txt", "recursive": false, "expected_version": "00000000000000000000000000000001:1"},
+			args:       map[string]any{"project": "graphql", "path": "/a.txt", "recursive": false, "expected_version": "00000000000000000000000000000001:1"},
 		},
 		{
 			name:       "file_rename",
 			reason:     "file_rename",
 			serviceKey: "rename",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileRename
-			},
-			args: map[string]any{"project": "graphql", "from_path": "/a.txt", "to_path": "/b.txt", "overwrite": true, "expected_version": "00000000000000000000000000000001:1", "expected_destination_version": "00000000000000000000000000000001:1"},
+			args:       map[string]any{"project": "graphql", "from_path": "/a.txt", "to_path": "/b.txt", "overwrite": true, "expected_version": "00000000000000000000000000000001:1", "expected_destination_version": "00000000000000000000000000000001:1"},
 		},
 		{
 			name:       "file_list",
 			reason:     "file_list",
 			serviceKey: "list",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileList
-			},
-			args: map[string]any{"project": "graphql", "path": "/", "depth": 1, "limit": 10},
+			args:       map[string]any{"project": "graphql", "path": "/", "depth": 1, "limit": 10},
 		},
 		{
 			name:       "file_search",
 			reason:     "file_search",
 			serviceKey: "search",
-			handler: func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-				return s.handleFileSearch
-			},
-			args: map[string]any{"project": "graphql", "query": "hello", "path_prefix": "/", "limit": 5},
+			args:       map[string]any{"project": "graphql", "query": "hello", "path_prefix": "/", "limit": 5},
 		},
 	}
 
@@ -272,7 +235,7 @@ func TestAllConfiguredFileIOHandlersReportZeroCostBilling(t *testing.T) {
 			billingReporter := &behaviorBillingReporter{}
 			s := mustBehaviorFileToolsServer(t, svc, billingReporter)
 
-			result, err := tc.handler(s)(ctxWithAuthKey("sk-fileio"), makeReq(tc.args))
+			result, err := s.toolHandlers[tc.name](ctxWithAuthKey("sk-fileio"), makeReq(tc.args))
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			require.Equal(t, 1, svc.callCount(tc.serviceKey))
@@ -303,11 +266,10 @@ func TestMCPPipeComplexNestedBillingForFreeAndPaidSteps(t *testing.T) {
 	require.NoError(t, err)
 
 	s := mustBehaviorFileToolsServer(t, svc, billingReporter)
-	s.webSearch = webSearchTool
-	s.mcpPipe = mustBehaviorPipeTool(t, behaviorPipeInvoker(s))
-	registerBehaviorToolHandlers(s)
+	s.registerTool(webSearchTool, oneapi.PriceWebSearch)
+	s.registerTool(mustBehaviorPipeTool(t, behaviorPipeInvoker(s)), 0)
 
-	result, handleErr := s.handleMCPPipe(ctxWithAuthKey("sk-pipe"), makeReq(map[string]any{
+	result, handleErr := s.toolHandlers["mcp_pipe"](ctxWithAuthKey("sk-pipe"), makeReq(map[string]any{
 		"continue_on_error": false,
 		"steps": []any{
 			map[string]any{"id": "seed_search", "tool": "web_search", "args": map[string]any{"query": "seed"}},
@@ -379,11 +341,10 @@ func TestMCPPipeContinueOnErrorReportsEveryFreeFileIOAttempt(t *testing.T) {
 	require.NoError(t, err)
 
 	s := mustBehaviorFileToolsServer(t, svc, billingReporter)
-	s.webSearch = webSearchTool
-	s.mcpPipe = mustBehaviorPipeTool(t, behaviorPipeInvoker(s))
-	registerBehaviorToolHandlers(s)
+	s.registerTool(webSearchTool, oneapi.PriceWebSearch)
+	s.registerTool(mustBehaviorPipeTool(t, behaviorPipeInvoker(s)), 0)
 
-	result, handleErr := s.handleMCPPipe(ctxWithAuthKey("sk-pipe"), makeReq(map[string]any{
+	result, handleErr := s.toolHandlers["mcp_pipe"](ctxWithAuthKey("sk-pipe"), makeReq(map[string]any{
 		"continue_on_error": true,
 		"steps": []any{
 			map[string]any{"id": "fanout", "parallel": []any{

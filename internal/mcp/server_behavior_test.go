@@ -166,140 +166,18 @@ func (s *stubSearchProvider) Search(_ context.Context, _ string) (*searchlib.Sea
 }
 
 // ---------------------------------------------------------------------------
-// Test: handler nil-guard returns tool error for every tool handler
-// ---------------------------------------------------------------------------
-
-func TestAllHandlersReturnToolErrorWhenNil(t *testing.T) {
-	t.Parallel()
-	recorder := &behaviorRecorder{}
-	s := &Server{callLogger: recorder, logger: log.Logger}
-
-	tests := []struct {
-		name    string
-		handler func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
-		errMsg  string
-	}{
-		{"web_search", s.handleWebSearch, "web search is not configured"},
-		{"web_fetch", s.handleWebFetch, "web fetch is not configured"},
-		{"ask_user", s.handleAskUser, "ask_user tool is not available"},
-		{"get_user_request", s.handleGetUserRequest, "get_user_request tool is not available"},
-		{"extract_key_info", s.handleExtractKeyInfo, "extract_key_info tool is not available"},
-		{"file_stat", s.handleFileStat, "file_stat tool is not available"},
-		{"file_read", s.handleFileRead, "file_read tool is not available"},
-		{"file_write", s.handleFileWrite, "file_write tool is not available"},
-		{"file_delete", s.handleFileDelete, "file_delete tool is not available"},
-		{"file_rename", s.handleFileRename, "file_rename tool is not available"},
-		{"file_list", s.handleFileList, "file_list tool is not available"},
-		{"file_search", s.handleFileSearch, "file_search tool is not available"},
-		{"mcp_pipe", s.handleMCPPipe, "mcp_pipe tool is not available"},
-		{"find_tool", s.handleFindTool, "find_tool tool is not available"},
-		{"memory_before_turn", s.handleMemoryBeforeTurn, "memory_before_turn tool is not available"},
-		{"memory_after_turn", s.handleMemoryAfterTurn, "memory_after_turn tool is not available"},
-		{"memory_run_maintenance", s.handleMemoryRunMaintenance, "memory_run_maintenance tool is not available"},
-		{"memory_list_dir_with_abstract", s.handleMemoryListDirWithAbstract, "memory_list_dir_with_abstract tool is not available"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			result, err := tc.handler(context.Background(), makeReq(nil))
-			require.NoError(t, err, "handler should not return a Go error")
-			require.True(t, result.IsError)
-			require.Equal(t, tc.errMsg, getText(t, result))
-		})
-	}
+// testToolFailure supplies a configured erroring handler for audit tests.
+func testToolFailure(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+	return mcpgo.NewToolResultError("synthetic tool failure"), nil
 }
 
-// ---------------------------------------------------------------------------
-// Test: call logger records every handler invocation
-// ---------------------------------------------------------------------------
-
-func TestAllHandlersRecordCallLog(t *testing.T) {
-	t.Parallel()
-
-	handlers := []struct {
-		name string
-		tool string
-		fn   func(*Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error)
-	}{
-		{"web_search", "web_search", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleWebSearch
-		}},
-		{"web_fetch", "web_fetch", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleWebFetch
-		}},
-		{"ask_user", "ask_user", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleAskUser
-		}},
-		{"get_user_request", "get_user_request", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleGetUserRequest
-		}},
-		{"extract_key_info", "extract_key_info", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleExtractKeyInfo
-		}},
-		{"file_stat", "file_stat", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileStat
-		}},
-		{"file_read", "file_read", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileRead
-		}},
-		{"file_write", "file_write", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileWrite
-		}},
-		{"file_delete", "file_delete", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileDelete
-		}},
-		{"file_rename", "file_rename", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileRename
-		}},
-		{"file_list", "file_list", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileList
-		}},
-		{"file_search", "file_search", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFileSearch
-		}},
-		{"mcp_pipe", "mcp_pipe", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleMCPPipe
-		}},
-		{"find_tool", "find_tool", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleFindTool
-		}},
-		{"memory_before_turn", "memory_before_turn", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleMemoryBeforeTurn
-		}},
-		{"memory_after_turn", "memory_after_turn", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleMemoryAfterTurn
-		}},
-		{"memory_run_maintenance", "memory_run_maintenance", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleMemoryRunMaintenance
-		}},
-		{"memory_list_dir_with_abstract", "memory_list_dir_with_abstract", func(s *Server) func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-			return s.handleMemoryListDirWithAbstract
-		}},
-	}
-
-	for _, tc := range handlers {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			recorder := &behaviorRecorder{}
-			s := &Server{callLogger: recorder, logger: log.Logger}
-			handler := tc.fn(s)
-			_, _ = handler(context.Background(), makeReq(map[string]any{"key": "val"}))
-			require.Len(t, recorder.records, 1)
-			require.Equal(t, tc.tool, recorder.last().ToolName)
-			require.Equal(t, calllog.StatusError, recorder.last().Status)
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Test: call logger failure does not bubble up as handler error
 // ---------------------------------------------------------------------------
 
 func TestCallLoggerFailureDoesNotBreakHandler(t *testing.T) {
 	s := &Server{callLogger: &brokenRecorder{}, logger: log.Logger}
 
-	result, err := s.handleWebFetch(context.Background(), makeReq(map[string]any{"url": "https://test.com"}))
+	result, err := s.auditedHandler("web_fetch", oneapi.PriceWebFetch, testToolFailure)(context.Background(), makeReq(map[string]any{"url": "https://test.com"}))
 	require.NoError(t, err, "call logger failure should not cause handler to return error")
 	require.NotNil(t, result)
 	require.True(t, result.IsError)
@@ -313,7 +191,7 @@ func TestNilCallLoggerDoesNotPanic(t *testing.T) {
 	s := &Server{logger: log.Logger}
 
 	require.NotPanics(t, func() {
-		_, _ = s.handleWebSearch(context.Background(), makeReq(map[string]any{"query": "go"}))
+		_, _ = s.auditedHandler("web_search", oneapi.PriceWebSearch, testToolFailure)(context.Background(), makeReq(map[string]any{"query": "go"}))
 	})
 }
 
@@ -680,13 +558,12 @@ func TestWebSearchFullFlow(t *testing.T) {
 
 	recorder := &behaviorRecorder{}
 	s := &Server{
-		webSearch:  webSearchTool,
 		callLogger: recorder,
 		logger:     log.Logger,
 	}
 
 	ctx := ctxWithAuthKey("sk-valid")
-	result, err := s.handleWebSearch(ctx, makeReq(map[string]any{"query": "golang tutorial"}))
+	result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(ctx, makeReq(map[string]any{"query": "golang tutorial"}))
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 	require.Equal(t, 1, billingCalls)
@@ -716,7 +593,7 @@ func TestWebSearchEmptyQuery(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 
 	tests := []struct {
 		name  string
@@ -728,7 +605,7 @@ func TestWebSearchEmptyQuery(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := s.handleWebSearch(context.Background(), makeReq(map[string]any{"query": tc.query}))
+			result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(context.Background(), makeReq(map[string]any{"query": tc.query}))
 			require.NoError(t, err)
 			require.True(t, result.IsError)
 		})
@@ -748,9 +625,9 @@ func TestWebSearchMissingQueryParam(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 
-	result, err := s.handleWebSearch(context.Background(), makeReq(map[string]any{}))
+	result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(context.Background(), makeReq(map[string]any{}))
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 }
@@ -768,8 +645,8 @@ func TestWebSearchMissingAPIKey(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, logger: log.Logger}
-	result, err := s.handleWebSearch(context.Background(), makeReq(map[string]any{"query": "test"}))
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(context.Background(), makeReq(map[string]any{"query": "test"}))
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Contains(t, getText(t, result), "missing authorization")
@@ -790,9 +667,9 @@ func TestWebSearchBillingDenied(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 	ctx := ctxWithAuthKey("sk-key")
-	result, err := s.handleWebSearch(ctx, makeReq(map[string]any{"query": "test"}))
+	result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(ctx, makeReq(map[string]any{"query": "test"}))
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Contains(t, getText(t, result), "billing check failed")
@@ -804,7 +681,7 @@ func TestFreeToolInvocationReportsZeroCostBilling(t *testing.T) {
 	billingReporter := &behaviorBillingReporter{}
 	s := &Server{billingReporter: billingReporter.Check, logger: log.Logger}
 
-	result, err := s.handleFileRead(ctxWithAuthKey("sk-free"), makeReq(map[string]any{"project": "graphql", "path": "/foo.txt"}))
+	result, err := s.auditedHandler("file_read", 0, testToolFailure)(ctxWithAuthKey("sk-free"), makeReq(map[string]any{"project": "graphql", "path": "/foo.txt"}))
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Eventually(t, func() bool { return billingReporter.count() == 1 }, time.Second, 10*time.Millisecond)
@@ -835,7 +712,7 @@ func TestFreeToolZeroCostBillingDoesNotBlockHandler(t *testing.T) {
 		err    error
 	)
 	go func() {
-		result, err = s.handleFileRead(ctxWithAuthKey("sk-free"), makeReq(map[string]any{"project": "graphql", "path": "/foo.txt"}))
+		result, err = s.auditedHandler("file_read", 0, testToolFailure)(ctxWithAuthKey("sk-free"), makeReq(map[string]any{"project": "graphql", "path": "/foo.txt"}))
 		close(done)
 	}()
 
@@ -885,8 +762,8 @@ func TestPaidToolValidationErrorReportsZeroCostBilling(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, billingReporter: billingReporter.Check, logger: log.Logger}
-	result, handleErr := s.handleWebSearch(ctxWithAuthKey("sk-key"), makeReq(map[string]any{}))
+	s := &Server{billingReporter: billingReporter.Check, logger: log.Logger}
+	result, handleErr := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(ctxWithAuthKey("sk-key"), makeReq(map[string]any{}))
 	require.NoError(t, handleErr)
 	require.True(t, result.IsError)
 	require.Zero(t, preflightCalls)
@@ -912,8 +789,8 @@ func TestPaidToolSkipsZeroCostBillingAfterPreflight(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, billingReporter: billingReporter.Check, logger: log.Logger}
-	result, handleErr := s.handleWebSearch(ctxWithAuthKey("sk-key"), makeReq(map[string]any{"query": "golang"}))
+	s := &Server{billingReporter: billingReporter.Check, logger: log.Logger}
+	result, handleErr := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(ctxWithAuthKey("sk-key"), makeReq(map[string]any{"query": "golang"}))
 	require.NoError(t, handleErr)
 	require.False(t, result.IsError)
 	require.Equal(t, 1, preflightCalls)
@@ -938,15 +815,14 @@ func TestMCPPipeNestedInvocationsKeepSeparateBillingTracking(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &Server{
-		webSearch:       webSearchTool,
 		billingReporter: billingReporter.Check,
 		logger:          log.Logger,
 		toolHandlers:    make(map[string]srv.ToolHandlerFunc),
 	}
-	s.toolHandlers["web_search"] = s.handleWebSearch
-	s.toolHandlers["file_read"] = s.handleFileRead
+	s.toolHandlers["web_search"] = s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)
+	s.toolHandlers["file_read"] = s.auditedHandler("file_read", 0, testToolFailure)
 
-	s.mcpPipe = mustBehaviorPipeTool(t, func(ctx context.Context, toolName string, args any) (*mcpgo.CallToolResult, error) {
+	pipeTool := mustBehaviorPipeTool(t, func(ctx context.Context, toolName string, args any) (*mcpgo.CallToolResult, error) {
 		if toolName == "mcp_pipe" {
 			return mcpgo.NewToolResultError("mcp_pipe cannot invoke itself"), nil
 		}
@@ -960,7 +836,7 @@ func TestMCPPipeNestedInvocationsKeepSeparateBillingTracking(t *testing.T) {
 		return handler(ctx, req)
 	})
 
-	result, handleErr := s.handleMCPPipe(ctxWithAuthKey("sk-key"), makeReq(map[string]any{
+	result, handleErr := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(ctxWithAuthKey("sk-key"), makeReq(map[string]any{
 		"continue_on_error": true,
 		"steps": []any{
 			map[string]any{"id": "search", "tool": "web_search", "args": map[string]any{"query": "golang"}},
@@ -990,9 +866,9 @@ func TestWebSearchProviderError(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{webSearch: webSearchTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 	ctx := ctxWithAuthKey("sk-key")
-	result, err := s.handleWebSearch(ctx, makeReq(map[string]any{"query": "test"}))
+	result, err := s.auditedHandler("web_search", oneapi.PriceWebSearch, webSearchTool.Handle)(ctx, makeReq(map[string]any{"query": "test"}))
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Contains(t, getText(t, result), "search failed")
@@ -1007,8 +883,8 @@ func TestMCPPipeEmptySteps(t *testing.T) {
 		return mcpgo.NewToolResultText("ok"), nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{},
 	}))
 	require.NoError(t, err)
@@ -1024,8 +900,8 @@ func TestMCPPipeDuplicateStepID(t *testing.T) {
 		return mcpgo.NewToolResultText("ok"), nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "dup", "tool": "web_search", "args": map[string]any{"query": "a"}},
 			map[string]any{"id": "dup", "tool": "web_search", "args": map[string]any{"query": "b"}},
@@ -1044,8 +920,8 @@ func TestMCPPipeEmptyStepID(t *testing.T) {
 		return mcpgo.NewToolResultText("ok"), nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "", "tool": "web_search", "args": map[string]any{"query": "a"}},
 		},
@@ -1063,8 +939,8 @@ func TestMCPPipeStepMultipleModes(t *testing.T) {
 		return mcpgo.NewToolResultText("ok"), nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{
 				"id":   "bad",
@@ -1089,9 +965,9 @@ func TestMCPPipeSpecAsJSONString(t *testing.T) {
 		return r, nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 	specJSON := `{"steps":[{"id":"s1","tool":"web_fetch","args":{"url":"https://example.com"}}]}`
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"spec": specJSON,
 	}))
 	require.NoError(t, err)
@@ -1114,8 +990,8 @@ func TestMCPPipeContinueOnError(t *testing.T) {
 		return r, nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	_, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	_, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"continue_on_error": true,
 		"steps": []any{
 			map[string]any{"id": "s1", "tool": "web_search", "args": map[string]any{"query": "a"}},
@@ -1141,8 +1017,8 @@ func TestMCPPipeStopsOnFirstError(t *testing.T) {
 		return r, nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "s1", "tool": "web_search", "args": map[string]any{"query": "a"}},
 			map[string]any{"id": "s2", "tool": "web_search", "args": map[string]any{"query": "b"}},
@@ -1168,8 +1044,8 @@ func TestMCPPipeMaxDepthExceeded(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "outer", "pipe": map[string]any{
 				"steps": []any{
@@ -1201,8 +1077,8 @@ func TestMCPPipeMaxStepsExceeded(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "a", "tool": "web_fetch", "args": map[string]any{"url": "x"}},
 			map[string]any{"id": "b", "tool": "web_fetch", "args": map[string]any{"url": "x"}},
@@ -1222,10 +1098,10 @@ func TestMCPPipeInvalidSpec(t *testing.T) {
 		return mcpgo.NewToolResultText("ok"), nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
+	s := &Server{logger: log.Logger}
 
 	t.Run("empty spec string", func(t *testing.T) {
-		result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+		result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 			"spec": "",
 		}))
 		require.NoError(t, err)
@@ -1233,7 +1109,7 @@ func TestMCPPipeInvalidSpec(t *testing.T) {
 	})
 
 	t.Run("malformed JSON spec string", func(t *testing.T) {
-		result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+		result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 			"spec": "{not valid json",
 		}))
 		require.NoError(t, err)
@@ -1256,46 +1132,6 @@ func TestToolsSettingsDefaults(t *testing.T) {
 	require.False(t, s.MemoryEnabled)
 	require.False(t, s.MCPPipeEnabled)
 	require.False(t, s.FindToolEnabled)
-}
-
-// ---------------------------------------------------------------------------
-// Test: filterToolsListBody edge cases
-// ---------------------------------------------------------------------------
-
-func TestFilterToolsListBodyInvalidJSON(t *testing.T) {
-	_, _, err := filterToolsListBody([]byte(`not json`), map[string]struct{}{"x": {}})
-	require.Error(t, err)
-}
-
-func TestFilterToolsListBodyNoToolsKey(t *testing.T) {
-	body := []byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)
-	result, changed, err := filterToolsListBody(body, map[string]struct{}{"x": {}})
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, body, result)
-}
-
-func TestFilterToolsListBodyEmptyDisabled(t *testing.T) {
-	body := []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"web_search"}]}}`)
-	result, changed, err := filterToolsListBody(body, map[string]struct{}{})
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, body, result)
-}
-
-func TestFilterToolsListBodyAllToolsDisabled(t *testing.T) {
-	body := []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"a"},{"name":"b"}]}}`)
-	disabled := map[string]struct{}{"a": {}, "b": {}}
-
-	filteredBody, changed, err := filterToolsListBody(body, disabled)
-	require.NoError(t, err)
-	require.True(t, changed)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(filteredBody, &payload))
-	result := payload["result"].(map[string]any)
-	toolsList := result["tools"].([]any)
-	require.Empty(t, toolsList)
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,8 +1219,8 @@ func TestMCPPipeParallelExecution(t *testing.T) {
 		return r, nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"steps": []any{
 			map[string]any{"id": "group", "parallel": []any{
 				map[string]any{"id": "p1", "tool": "web_fetch", "args": map[string]any{"url": "a"}},
@@ -1412,8 +1248,8 @@ func TestMCPPipeVariableInterpolation(t *testing.T) {
 		return r, nil
 	})
 
-	s := &Server{mcpPipe: pipeTool, logger: log.Logger}
-	result, err := s.handleMCPPipe(context.Background(), makeReq(map[string]any{
+	s := &Server{logger: log.Logger}
+	result, err := s.auditedHandler("mcp_pipe", 0, pipeTool.Handle)(context.Background(), makeReq(map[string]any{
 		"vars": map[string]any{"q": "golang"},
 		"steps": []any{
 			map[string]any{"id": "s1", "tool": "web_search", "args": map[string]any{"query": "${vars.q}"}},
@@ -1467,22 +1303,6 @@ func TestMCPPipeSelfInvocationPrevention(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Test: registerTool populates both handler and definition maps
-// ---------------------------------------------------------------------------
-
-func TestRegisterToolPopulatesMaps(t *testing.T) {
-	s := &Server{
-		toolHandlers:    make(map[string]srv.ToolHandlerFunc),
-		toolDefinitions: make(map[string]mcpgo.Tool),
-		logger:          log.Logger,
-	}
-
-	// We need an MCP server for registerTool - just verify the maps are populated
-	require.Empty(t, s.toolHandlers)
-	require.Empty(t, s.toolDefinitions)
-}
-
-// ---------------------------------------------------------------------------
 // Test: concurrent handler invocations are safe
 // ---------------------------------------------------------------------------
 
@@ -1494,7 +1314,7 @@ func TestConcurrentHandlerInvocations(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			_, _ = s.handleWebSearch(context.Background(), makeReq(map[string]any{"query": "test"}))
+			_, _ = s.auditedHandler("web_search", oneapi.PriceWebSearch, testToolFailure)(context.Background(), makeReq(map[string]any{"query": "test"}))
 		}()
 	}
 

@@ -172,7 +172,7 @@ func TestMCPWebFetchServicePath(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(strings.TrimPrefix(tc.path, "/"), func(t *testing.T) {
 			target := "http://93.184.216.34" + tc.path + "?private=service-query-canary"
-			result := serviceMCPCall(t, endpoint.URL, target, tc.markdown, true)
+			result := serviceMCPCall(t, endpoint.URL, target, tc.markdown)
 			require.Equal(t, tc.code != "", result.IsError)
 			text := getText(t, result)
 			if tc.code == "" {
@@ -277,7 +277,7 @@ func TestMCPWebFetchServicePath(t *testing.T) {
 
 	t.Run("billing-denial", func(t *testing.T) {
 		billingStatus.Store(http.StatusForbidden)
-		result := serviceMCPCall(t, endpoint.URL, "http://93.184.216.34/denied", true, true)
+		result := serviceMCPCall(t, endpoint.URL, "http://93.184.216.34/denied", true)
 		require.True(t, result.IsError)
 		requireServiceBill(t, bills, oneapi.PriceWebFetch.Int())
 		audit := recorder.last()
@@ -289,7 +289,7 @@ func TestMCPWebFetchServicePath(t *testing.T) {
 		billingStatus.Store(http.StatusOK)
 	})
 	t.Run("private-admission", func(t *testing.T) {
-		result := serviceMCPCall(t, endpoint.URL, "http://127.0.0.1/private", true, true)
+		result := serviceMCPCall(t, endpoint.URL, "http://127.0.0.1/private", true)
 		require.True(t, result.IsError)
 		// Validation keeps the established centralized zero-cost audit, while no
 		// paid admission or worker task occurs.
@@ -299,10 +299,17 @@ func TestMCPWebFetchServicePath(t *testing.T) {
 		require.Zero(t, client.LLen(ctx, rlibs.KeyTaskHTMLCrawlerPending).Val())
 	})
 	t.Run("missing-bearer", func(t *testing.T) {
-		result := serviceMCPCall(t, endpoint.URL, "http://93.184.216.34/no-auth", true, false)
-		require.True(t, result.IsError)
-		require.Equal(t, string(oneapi.BillingNotAttempted), recorder.last().Billing.Outcome)
-		require.Zero(t, recorder.last().Cost)
+		before := recorder.count()
+		caller := newContractClient(t, endpoint, "", mcpgo.ProtocolVersion20260728)
+		result := caller.request(t, mcpgo.MethodToolsCall, map[string]any{
+			"name": "web_fetch", "arguments": map[string]any{"url": "https://example.com/no-auth", "output_markdown": true},
+		})
+		require.Equal(t, http.StatusUnauthorized, result.status)
+		require.Contains(t, result.header.Get("WWW-Authenticate"), "Bearer")
+		require.Equal(t, "application/json", result.header.Get("Content-Type"))
+		require.Equal(t, before, recorder.count(), "a transport refusal must not create a tool audit record")
+		require.Empty(t, bills, "an unauthenticated request must not reach billing")
+		require.Zero(t, client.Exists(ctx, "service-path/case/no-auth").Val())
 		pending, queueErr := client.LLen(ctx, rlibs.KeyTaskHTMLCrawlerPending).Result()
 		require.NoError(t, queueErr)
 		require.Zero(t, pending)
@@ -443,7 +450,7 @@ func requireServiceBill(t *testing.T, bills <-chan serviceBillingRequest, cost i
 }
 
 // serviceMCPCall sends a stateless protocol request over an actual HTTP socket.
-func serviceMCPCall(t *testing.T, endpoint, target string, markdown, authenticated bool) *mcpgo.CallToolResult {
+func serviceMCPCall(t *testing.T, endpoint, target string, markdown bool) *mcpgo.CallToolResult {
 	t.Helper()
 	params := map[string]any{"name": "web_fetch", "arguments": map[string]any{"url": target, "output_markdown": markdown},
 		"_meta": map[string]any{mcpgo.MetaKeyProtocolVersion: mcpgo.ProtocolVersion20260728,
@@ -460,9 +467,7 @@ func serviceMCPCall(t *testing.T, endpoint, target string, markdown, authenticat
 	request.Header.Set(mcpgo.HeaderProtocolVersion, mcpgo.ProtocolVersion20260728)
 	request.Header.Set(mcpgo.HeaderMethod, string(mcpgo.MethodToolsCall))
 	request.Header.Set(mcpgo.HeaderName, "web_fetch")
-	if authenticated {
-		request.Header.Set("Authorization", "Bearer sk-service-secret-canary")
-	}
+	request.Header.Set("Authorization", "Bearer sk-service-secret-canary")
 	response, err := http.DefaultClient.Do(request)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, response.Body.Close()) }()
