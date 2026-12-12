@@ -91,13 +91,12 @@ or failed tests, unsuccessful processes and missing package completion. Its
 JSON receipt records source, toolchain, command exits and elapsed time. Counts
 and selected tests must be deliberately reviewed when changing the manifest.
 
-PageIndex is retired; RAG is the supported memory backend. Seven
-named tests guard that decision without a database: a stale PageIndex block or
-`default_plugin: pageindex` registers only rag and never fails startup
-(`cmd`), an explicit `pageindex` selection returns INVALID_ARGUMENT on the
-manager, the MCP file and memory tools and GraphQL, and `.txt -> .md`,
-`.md -> .pdf` and `.md -> .txt` renames move bytes and history with only the
-RAG outbox jobs (`internal/mcp/files`, SQLite).
+The fast tests cover RAG routing after PageIndex retirement. Stale settings
+resolve to RAG at startup. Explicit PageIndex requests fail in the manager,
+MCP tools and GraphQL. SQLite tests cover extension-changing renames and
+`TestLegacyPageIndexDataSurvivesStartup` checks that startup skips PageIndex
+setup and preserves existing private data. The PostgreSQL variant runs during
+deliberate acceptance.
 
 The memory-plugin single-execution selections pin the removal of shadow replay
 (proposal §7.8). `TestFileToolMutationsExecuteOnce` (`internal/mcp/files`, SQLite)
@@ -245,6 +244,11 @@ the chosen ref. Local equivalents remain supported:
 # Full Go behavior, race and coverage; complete read-only quality checks.
 make test
 make lint
+
+# Local checks for retirement rules, operator links and pipeline audit records.
+bash .scripts/check_pure_go_test.sh
+python3 .scripts/test_memory_manual_links.py
+go test -race -count=1 ./internal/mcp -run '^TestMCPPipelineAuditWireContract$'
 
 # Protocol and repeated session ownership acceptance.
 go test -race -count=1 -timeout 5m -v ./internal/mcp -run 'TestMCPStableSDK|TestServerSupportsMCPProtocol|TestServerKeepsLegacyMCP'

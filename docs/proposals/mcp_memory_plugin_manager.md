@@ -16,11 +16,10 @@ implementation:
       - cmd/eval-plugin/main.go
       - docs/eval/baseline_v1/
   phase_2:
-    status: retired # superseded by the current operator manual
-    paths:
-      - internal/mcp/files/{migration.go,system_fs.go,system_owner.go,types.go,service_*.go}
-      - internal/mcp/memory/plugins/pageindex/ # dormant; pure Go; offline tooling only
-      - cmd/api.go # never builds pageindex; a stale pageindex block is ignored with one WARN
+    status: retired
+    removed_paths:
+      - internal/mcp/files/{system_fs.go,system_pageindex.go,system_pageindex_tx.go,migration_pageindex.go}
+      - internal/mcp/memory/plugins/pageindex/
   phase_3:
     status: removed # shadow replay removed 2026-11-27; see §7.8
     removed_paths:
@@ -36,29 +35,10 @@ forbidden_under_v1:
 
 # MCP Memory Plugin Manager — Change Manual
 
-> **Retirement:** PageIndex implementation and offline tooling have been removed.
-> The design below is historical. See the [current operator manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
->
-> **Status update (2026-11-27, historical): PageIndex is disabled.** RAG is the
-> default and only supported memory backend. The API server never constructs, registers
-> or starts `pageindex_plugin`, whatever `settings.mcp.tools.memory.plugins.pageindex.*`
-> (including `llm.api_key`) holds; a stale block is ignored with one startup warning. A
-> stale `default_plugin: pageindex` passes config validation and resolves to `rag` with a
-> startup warning. An explicit `pageindex` selection (MCP `plugin` argument, GraphQL
-> `MemoryPlugin.PAGEINDEX`) returns `INVALID_ARGUMENT`
-> (`pageindex plugin is disabled; rag is the supported memory backend`, with
-> `available_plugins`); the enum values stay for wire compatibility only. FileIO writes,
-> deletes and renames never depend on a search index: the PageIndex-only transactional
-> APIs (`AtomicSystemFS`, `PublishPluginSummaryAndState`, `DeleteWithState`/`DeleteWithSystemState`,
-> `RenameWithState`, `RenameStateHook`, `SystemStateTx`, `SystemStateMutator`) were removed,
-> while `SystemFS`/`SystemNamespace` and the `system_owner = ?` predicates remain. Stored
-> `system_owner='pageindex'` rows are left in place; no asynchronous rebuild exists. The
-> package stays in the tree, pure Go per §0, for offline tooling only
-> (`internal/mcp/memory/benchmark`, `cmd/memory-bench`, `cmd/eval-plugin`). The PageIndex
-> design below is kept as a record; where it describes PageIndex as enabled by
-> `llm.api_key`, selectable at runtime, or updated inside FileIO transactions, this note
-> wins. Operator guidance:
-> [../manual/mcp_memory_plugins.md §6](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
+> **PageIndex retirement.** The implementation, offline tooling and tenant
+> association migration have been removed. The design below records the earlier
+> rollout. For supported settings, request handling and preservation of stored
+> data, see the [current operator manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 ## 0. Decision (v1 runtime)
 
@@ -716,8 +696,7 @@ run. Its token ceiling is `min(algo.max_token_num_each_node × N + tree_query.ma
 limits.max_tokens_per_document)`, and it also caps calls at
 `limits.max_llm_calls_per_document` and nodes at `limits.max_nodes_per_document`. These
 ceilings are absolute: the caller-chosen page, root or heading count can only lower the
-allowance, never raise it (issue #85; operator contract in
-[../manual/mcp_memory_plugins.md §6.6](../manual/mcp_memory_plugins.md#66-structural-and-spending-limits)).
+allowance, never raise it (issue #85, [historical budget measurements](../ref/pageindex_structural_budgets_20261108.md)).
 
 | Phase                               | What runs                                                                                                                                                 | LLM calls            | Implementation                                                  |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------- |

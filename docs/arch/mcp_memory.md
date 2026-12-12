@@ -640,30 +640,27 @@ only: an optional per-call `plugin` argument on the tool input and a global
 `settings.mcp.tools.memory.default_plugin` setting. There is no per-project, per-API-key,
 or per-tenant override map.
 
-`rag_plugin` (`internal/mcp/memory/plugins/rag/`) is the only Phase 1 backend and, since
-PageIndex was disabled on 2026-11-27, the default and only supported backend; it
-wraps the existing `*files.Service` without behavior change. Per-call `plugin`
-overrides land via an additive optional field on the tool input schema; cross-plugin
-reads return `NOT_FOUND` with a routing hint, never silent fallback. Operator
-guidance is in [../manual/mcp_memory_plugins.md](../manual/mcp_memory_plugins.md);
-the PRD is at [../requirements/mcp_memory_plugins.md](../requirements/mcp_memory_plugins.md);
-the full design (`pageindex_plugin`, `SystemFS`, eval harness, rollout phases) is in
-[../proposals/mcp_memory_plugin_manager.md](../proposals/mcp_memory_plugin_manager.md).
+`rag_plugin` (`internal/mcp/memory/plugins/rag/`) wraps `*files.Service`.
+The optional `plugin` field accepts `rag` or `auto` for active operations.
+The manager rejects unsupported selections before storage access. See the
+[operator manual](../manual/mcp_memory_plugins.md),
+[requirements](../requirements/mcp_memory_plugins.md) and
+[historical design](../proposals/mcp_memory_plugin_manager.md).
 
 ## MCP Memory Plugins (Phase 2 / Phase 3)
 
 **PageIndex is retired.** RAG is the only supported engine. Legacy settings
 are still ignored with a startup warning; a legacy default resolves to RAG.
 Selecting PageIndex explicitly through MCP or GraphQL preserves the existing
-`INVALID_ARGUMENT` response. Legacy `system_owner='pageindex'` rows and the
-historical database migration remain intact, and the owner predicates still
-keep those rows out of the user namespace. See the
+`INVALID_ARGUMENT` response. Startup leaves legacy `system_owner='pageindex'` rows and any existing
+tenant associations untouched. It no longer creates or backfills a PageIndex
+table. Owner predicates keep these rows out of the user namespace. See the
 [operator manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 The Phase-3 shadow-replay subsystem (live/shadow wrapper, mutation replay, JSONL
-recorder, win-rate scorer and `cmd/promote-pageindex`) is removed: both plugins share
-one FileIO service, so a replayed mutation changed the same file twice, and there is
-no requirement for it ([proposal §7.8](../proposals/mcp_memory_plugin_manager.md)).
+recorder, win-rate scorer and `cmd/promote-pageindex`) was removed. RAG and PageIndex shared
+one FileIO service, so a replayed mutation changed the same file twice
+([proposal §7.8](../proposals/mcp_memory_plugin_manager.md)).
 The manager registers RAG as itself (`newMCPFileManager` in `cmd/api_memory_plugins.go`), so every
 file operation runs once, on the plugin selected by the optional per-call `plugin`
 argument or the global `settings.mcp.tools.memory.default_plugin` fallback. Stale

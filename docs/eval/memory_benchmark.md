@@ -8,10 +8,15 @@ regression comparison.
 
 Research and metric rationale are recorded in
 [`docs/ref/agent_memory_benchmarks_2026.md`](../ref/agent_memory_benchmarks_2026.md).
-The latest validated deterministic baselines are recorded in
-[`docs/eval/current_plugins_local_smoke.md`](current_plugins_local_smoke.md).
+See the [captured local results](current_plugins_local_smoke.md) for the exact
+revision and dataset. PageIndex scores in historical reports are archival.
 
 ## Execution modes
+
+Both `--backend=local` and `--backend=mcp` accept only `--plugin=rag`. The CLI
+rejects `--plugin=pageindex` before opening a local database or starting a remote
+session, even with an older server. To reproduce an archived result, check out
+the revision recorded in that report.
 
 ### Deployed MCP — authoritative
 
@@ -43,7 +48,7 @@ SQLite-backed FileIO service with lexical/raw fallback.
 make memory-bench-current
 ```
 
-Equivalent direct commands:
+Equivalent direct command:
 
 ```bash
 go run ./cmd/memory-bench \
@@ -62,7 +67,7 @@ go run ./cmd/memory-bench \
 
 Local quality results are valid regression evidence for the exact deterministic
 fixture. Local latency is diagnostic only and must not be compared with production
-SLOs. Archived PageIndex scores remain historical and cannot be regenerated on the current branch.
+SLOs.
 
 ## What is measured
 
@@ -235,7 +240,7 @@ two-sided sign-flip permutation test over per-query nDCG differences.
 ## Fair-comparison checklist
 
 - Use identical dataset bytes, top-k, minimum score, answerer, and prompt.
-- Run both plugins against the same build, database class, network location, and load.
+- Compare RAG runs using the same database class, network location and load.
 - Keep concurrency, warm-up, repetitions, timeout, and cold/warm policy fixed.
 - Use multiple repetitions for latency; never gate on one remote call.
 - Inspect ability slices and failed cases, not only aggregate averages.
@@ -246,19 +251,16 @@ two-sided sign-flip permutation test over per-query nDCG differences.
 
 The following evaluation workflows use **only `workflow_dispatch`**. Opening or
 updating a PR does not run them, and their former nightly schedules are removed.
-Benchmark commands, datasets, comparison thresholds, and baselines are unchanged.
+The benchmark workflows run RAG only.
 
 | Workflow | Manual behavior |
 |---|---|
 | `memory-benchmark.yml` | Runs its existing unit/race/coverage/vet job and the local RAG regression gate. Deployed MCP jobs run only when `run_live=true` (default: false). |
-| `memory-benchmark-results.yml` | Runs both local plugins and uploads exact reports. Leave `pr_number` blank for artifacts only; set it to publish to that PR. |
-| `memory-benchmark-capture.yml` | Retains its existing manual capture/commit behavior. Replacing existing baselines still requires `replace_baselines=true`. |
-| `eval-nightly.yml` | Runs the existing evaluation harness manually and uploads scorecards. The filename/name is historical; there is no nightly schedule or automatic PR comment. |
+| `memory-benchmark-results.yml` | Runs the local RAG benchmark and uploads the report. Leave `pr_number` blank for artifacts only; set it to publish to that PR. |
+| `memory-benchmark-capture.yml` | Captures local RAG results and commits the report. Replacing the RAG baseline requires `replace_baselines=true`. |
+| `eval-nightly.yml` | Runs the RAG scorecard harness manually and uploads its output. |
 
-No new workflow or job is introduced. The benchmark workflow's bundled unit job is
-also manual; it was not moved into another automatic workflow. Independent `ci`,
-`lint`, and CodeQL configurations are unchanged, including the existing full test
-suite in `lint.yml`. Test sources are not deleted or disabled.
+For the automatic test selection, see [the fast-CI policy](../manual/fast_ci.md).
 
 In GitHub, open **Actions**, select the workflow, choose **Run workflow**, and select
 the branch to test. To publish a result to a PR, select that PR's head branch in this

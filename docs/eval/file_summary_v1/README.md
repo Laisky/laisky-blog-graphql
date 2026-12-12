@@ -19,16 +19,16 @@ bounded and useful) and **Q06/Q11/Q13** before the response-enforcement gate
 
 ## Why the run is not committed here yet
 
-The engineering slice of the proposal has landed and is covered by unit/integration
-tests under `internal/mcp/files/` and `internal/mcp/memory/plugins/pageindex/`
-(deterministic contract, mutation, failure, isolation, and budget behavior). The full
-golden-corpus run requires:
+Tests in `internal/mcp/files/` cover the RAG summary contract. The frozen
+rubric records a historical PageIndex PDF stratum. PageIndex is retired, so
+record this limitation when reporting current RAG results. The full golden-corpus
+run has two prerequisites.
 
-- a live, pinned LLM judge (server-side batching means a pinned seed is not fully
+- A live, pinned LLM judge (server-side batching means a pinned seed is not fully
   deterministic — the protocol runs the judge **≥3 times** and reports per-metric mean
   and spread; a threshold pass must hold on the mean with the worst run within 2
-  points); and
-- a two-reviewer human audit whose agreement with the judge must be **≥0.80** before
+  points).
+- A two-reviewer human audit whose agreement with the judge must be **≥0.80** before
   judge scores may gate; below that, human adjudication is authoritative.
 
 Neither can run inside the code CI sandbox, so they are operator/reviewer
@@ -38,8 +38,8 @@ undocumented prompt change invalidates a run.
 ## How to run (operators)
 
 1. Complete `corpus.jsonl` to the ≥200-file stratified target described in `rubric.md`.
-2. Generate summaries for each corpus file through the real RAG/PageIndex producers at
-   a pinned generator model/prompt/limits; write `raw_results.jsonl` and
+2. Generate summaries through the RAG producer using a pinned generator model,
+   prompt and limits. Write `raw_results.jsonl` and
    `run_metadata.yml`.
 3. Score with the judge in `judge_config.yml`, ≥3 repeats; write `scorecard.md`.
 4. Complete `human_audit.md` (50-file stratified, two reviewers).

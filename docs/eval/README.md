@@ -6,15 +6,11 @@ a scorecard locally, interpret CI output, or capture a new baseline.
 
 ## 1. What this is
 
-A pure-Go harness, in-tree, that runs the §7.3 suite from
-[../proposals/mcp_memory_plugin_manager.md](../proposals/mcp_memory_plugin_manager.md)
-against any plugin implementing the `internal/mcp/memory/plugin.Plugin` interface and
-emits the §7.4 scorecard markdown plus per-query JSON.
-
-The harness inherits the proposal §0 constraint: no external language runtime, no
-`pip` dependency, no `requirements.txt`, no subprocess, no extra container image. The
-RAGAS v0.4 metrics are reimplemented in Go and driven through the same Responses-API
-LLM client production uses; prompt fidelity to upstream is asserted via golden fixtures.
+The Go harness produces a RAG scorecard and per-query JSON using the
+[original evaluation design](../proposals/mcp_memory_plugin_manager.md).
+The CLI uses a stub plugin and has no live judge or embedding client. Missing
+metrics appear as `n/a`. For real storage, indexing and retrieval, follow the
+[memory benchmark runbook](memory_benchmark.md).
 
 ## 2. Layout
 
@@ -30,7 +26,7 @@ internal/mcp/memory/conformance/eval/
   scorecard.go           # markdown writer with deterministic key ordering
   testdata/              # golden RAGAS prompts + canned LLM fixtures
 cmd/eval-plugin/
-  main.go                # driver binary; constructs the Plugin via the production DI graph
+  main.go                # scorecard driver with stub storage
 tests/eval/golden/       # LFS-tracked golden datasets (see Section 3)
 ```
 
@@ -39,7 +35,7 @@ tests/eval/golden/       # LFS-tracked golden datasets (see Section 3)
 The Make targets are the supported entry points; CI uses the same shell-outs.
 
 ```bash
-# Per-PR scorecard run for a plugin against tests/eval/golden/.
+# Run the RAG scorecard against tests/eval/golden/.
 # Output lands under docs/eval/runs/<sha>/.
 make eval-plugin PLUGIN=rag
 
@@ -53,11 +49,7 @@ Before the first run, pull the LFS-backed golden datasets:
 git lfs pull
 ```
 
-Required environment variables:
-
-| Variable         | Purpose                                                                                          | Required for                               |
-| ---------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| `OPENAI_API_KEY` | Drives the LLM-judge calls (RAGAS metrics, FinanceBench ensemble) through the production client. | Any run that exercises generation quality. |
+No API key is needed. Setting `OPENAI_API_KEY` does not activate a judge.
 
 For deterministic local runs that do not need the LLM judge (retrieval-only smoke
 checks), the harness's unit tests use an in-memory fake `LLM`; see
@@ -67,8 +59,8 @@ checks), the harness's unit tests use an in-memory fake `LLM`; see
 
 | Path                                                | Contents                                                                                                                             |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `docs/eval/runs/<sha>/<plugin>_plugin_scorecard.md` | Per-PR scorecard. Retained 90 days, then garbage-collected.                                                                          |
-| `docs/eval/runs/<sha>/raw_per_query.jsonl`          | Per-query metric values backing the scorecard. Retained 90 days.                                                                     |
+| `docs/eval/runs/<sha>/<plugin>_plugin_scorecard.md` | Scorecard for the selected revision.                                                                          |
+| `docs/eval/runs/<sha>/raw_per_query.jsonl`          | Per-query metric values backing the scorecard.                                                                     |
 | `docs/eval/runs/<sha>/run_metadata.yml`             | Git SHA, run UTC, judge models, hardware spec, Go toolchain, embedding model, golden dataset hashes. Required for replay.            |
 | `docs/eval/baseline_v1/rag_plugin_scorecard.md`     | Frozen Phase-1 baseline. Committed once; never overwritten without a baseline reset (Section 5).                                     |
 | `docs/eval/baseline_v1/raw_per_query.jsonl`         | Frozen raw metric values backing the baseline. Input to the permutation test when a future plugin is compared against `baseline_v1`. |
@@ -91,40 +83,17 @@ This protocol is documented in [../proposals/mcp_memory_plugin_manager.md#75-gat
 
 ## 6. CI
 
-Owner cadence amendment (2026-10-08): evaluation now runs deliberately locally or
-by `workflow_dispatch`, as specified by [the fast-CI policy](../manual/fast_ci.md).
-This supersedes the nightly/per-PR trigger description below; scorecard hard
-gates and baseline adoption requirements are unchanged.
-
-The nightly + per-PR workflow lives at `.github/workflows/eval-nightly.yml`. It
-matrixes over the registered plugins and runs `make eval-plugin PLUGIN=<name>` for
-each. PRs touching `internal/mcp/memory/plugins/<plugin>/**` or
-`tests/eval/golden/**` trigger the workflow on push.
-
-What blocks merge:
-
-- Any §7.5 **hard gate** regression on the touched plugin. The PR status check goes
-  red; the comment names the offending metric and the magnitude of the regression.
-  Hard gates are listed in
-  [../proposals/mcp_memory_plugin_manager.md#75-gating-thresholds](../proposals/mcp_memory_plugin_manager.md#75-gating-thresholds).
-
-What comments without blocking:
-
-- Any **watch** regression. The harness posts a PR comment naming the metric, the
-  delta, and the watch threshold. Reviewers decide whether to act.
-- Permutation-test result blocks comparing the run against `baseline_v1`.
-
-The statistical gate is a paired two-sided permutation test, B = 10 000 shuffles,
-|Q| ≥ 50 per slice (proposal §7.6).
+The [fast-CI policy](../manual/fast_ci.md) keeps evaluation optional.
+Manually dispatch `.github/workflows/eval-nightly.yml` to run
+`make eval-plugin PLUGIN=rag` and upload scorecards. The workflow has no
+nightly schedule, PR trigger or automatic PR comments.
 
 ## 7. Adding a plugin
 
-A future plugin author copies the existing plugin's `make eval-plugin PLUGIN=<their_name>`
-invocation. The harness composes against the same `plugin.Plugin` interface that
-production uses; no harness-side change is required. If the new plugin needs a fixture
-(canned LLM responses, deterministic embeddings), drop it under
-`internal/mcp/memory/conformance/eval/testdata/<plugin>/` and reference it from the
-plugin's own driver in `cmd/eval-plugin/main.go`.
+A future plugin needs an explicit construction path in `cmd/eval-plugin/main.go`
+and a corresponding update to the manual workflow. The harness uses the
+`plugin.Plugin` interface. Store deterministic fixtures under
+`internal/mcp/memory/conformance/eval/testdata/`.
 
 ## 7.1 Historical PageIndex scores
 

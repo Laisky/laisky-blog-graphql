@@ -1,8 +1,7 @@
 # MCP Memory Plugins Operator Manual
 
-This manual is for operators running the MCP server and routing memory traffic between
-backends. It covers configuration, routing rules, capability vectors, bring-up procedures,
-telemetry, and troubleshooting for the plugin manager that fronts the `file_*` toolset.
+This manual covers the configuration, routing, operation and troubleshooting
+of the MCP memory plugin manager.
 
 ## 1. Overview
 
@@ -13,15 +12,9 @@ plugin per call from two inputs: an optional `plugin` field on the tool input an
 global `default_plugin` setting. The public tool schemas are unchanged apart from that one
 additive optional field.
 
-Plugins shipped today:
-
-| Plugin      | Status                                | Engine                                                                       |
-| ----------- | ------------------------------------- | ---------------------------------------------------------------------------- |
-| `rag`       | Shipping; default and only supported  | Existing Postgres + pgvector + BM25 + optional rerank stack                  |
-| `pageindex` | Disabled (maintainer decision, 2026-11-27) | Retired; the implementation and offline evaluator have been removed |
-
-RAG is the default and only supported memory backend. See [Section 6](#6-pageindex-retirement)
-for what a stale PageIndex configuration or an explicit `plugin="pageindex"` does.
+The server registers only `rag`, the default backend. It uses Postgres,
+pgvector, BM25 and optional reranking. See [Section 6](#6-pageindex-retirement)
+for stale PageIndex settings and explicit `plugin="pageindex"` requests.
 
 Background and the full design rationale live in
 [../proposals/mcp_memory_plugin_manager.md](../proposals/mcp_memory_plugin_manager.md).
@@ -33,11 +26,11 @@ The plugin manager reads `settings.mcp.tools.memory.*`.
 ```yaml
 settings:
   mcp:
-    memory:
-      default_plugin: 'rag' # the only supported value; a stale "pageindex" resolves to "rag"
-      plugins:
-        rag: {} # all current settings.mcp.files.* re-rooted under here
-        # pageindex: ignored by the API server (Section 6)
+    tools:
+      memory:
+        default_plugin: 'rag'
+        plugins:
+          rag: {} # FileIO settings
 ```
 
 `settings.mcp.tools.memory.plugins.rag.*` carries the keys that previously lived under
@@ -63,9 +56,7 @@ Resolution order (first match wins):
 1. **Per-call argument** — every memory-surface tool gains an optional `plugin` field.
 2. **Default** — `settings.mcp.tools.memory.default_plugin`, fallback `"rag"`.
 
-There is no per-project, per-API-key, or per-tenant override map. If a class of project
-needs a non-default plugin, teach the agent to pass `plugin=<name>` for those projects.
-If everyone needs to move, flip `default_plugin`.
+The default applies to all projects, API keys and tenants.
 
 ### 3.1 The `plugin` argument
 
@@ -94,15 +85,8 @@ argument of the `memory_*` tools.
 
 ### 3.2 Cross-plugin reads
 
-A path written under plugin A is **not** silently visible to a read pinned to plugin B.
-If a `file_read` / `file_stat` / `file_list` / `file_search` is pinned to plugin B and
-the path does not exist there, the response is `NOT_FOUND` with a hint of the form
-`"path exists under plugin=A; pass plugin=A to read it"`. The manager never falls back
-across plugins; doing so would defeat tenant isolation between engines and surprise the
-caller.
-
-Mutations are sticky: a `file_write` under plugin X stores the path under X only. There
-is no implicit migration on write or read.
+Only RAG is registered. The manager rejects explicit requests for an unavailable
+backend before storage access. No call migrates data between plugins.
 
 ### 3.3 File-level summaries in search results
 
@@ -151,10 +135,9 @@ row C05/R06 in [the proposal §5.1 / §5.2](../proposals/mcp_memory_plugin_manag
 
 ### 5.2 Switching the default
 
-1. Update `settings.mcp.tools.memory.default_plugin` to the new plugin name. Only `"rag"` is
-   supported. A stale `"pageindex"` passes config validation and does not fail startup: the
-   default resolves to `rag` and the server logs one startup WARN.
-2. Restart the server. The change is config-reload, no migration required.
+1. Set `settings.mcp.tools.memory.default_plugin` to `rag` or omit the key.
+   A stale `pageindex` default resolves to RAG with one startup warning.
+2. Restart the server to apply the configuration.
 3. Replay the smoke script. Use RAG for all FileIO access: an explicit `plugin=pageindex`
    is rejected with `INVALID_ARGUMENT`. Files PageIndex wrote earlier are readable through
    RAG but have no RAG search chunks until they are written again
@@ -201,22 +184,24 @@ behavior.
 
 Earlier releases stored PageIndex tree JSON and its catalog in `mcp_files` rows owned by
 the system namespace under `system_owner='pageindex'`. These rows are left in place.
-The retirement applies no schema changes or cleanup. The historical startup
-migration and the system-owner SQL predicates are unchanged; user-facing
-requests still cannot see these rows.
+User-facing queries keep the empty `system_owner` predicate so these private rows
+remain invisible. Startup no longer creates or backfills `mcp_pageindex_tenants`.
+Any existing table and associations stay in place.
+
+Fresh FileIO installations record schema version 3. Deployments already at
+version 3 or 4 keep their recorded version. Version 4 was the retired PageIndex
+step. Do not roll back the ledger or delete stored catalogs. Startup still
+rejects versions newer than 4.
 
 User files that PageIndex wrote in earlier releases keep `skip_rag_index`, so RAG holds
 no chunks for them until they are written again through RAG.
 
 ## 6.7 Phase 3: Shadow replay (removed)
 
-Shadow replay is removed. RAG and PageIndex use the same FileIO service, so replaying a
-mutation through a second plugin changed the same file twice; there is no requirement
-for it, so it is not repaired or replaced (proposal §7.8). Each `file_write`,
-`file_delete` and `file_rename` runs once, on the plugin selected by the optional
-`plugin` field or `settings.mcp.tools.memory.default_plugin` (default `rag`). The
-`cmd/promote-pageindex` analyzer is removed with it; measure RAG offline with the
-eval harness (Section 7).
+RAG and PageIndex shared a FileIO service, so replaying a mutation through the
+second plugin changed the same file twice. The manager now performs each
+`file_write`, `file_delete` and `file_rename` once. The replay analyzer
+`cmd/promote-pageindex` was also removed.
 
 Remove any `settings.mcp.tools.memory.shadow.*` block from the configuration. The keys
 are ignored and do not fail startup; `enabled: true` logs one startup warning,
@@ -224,15 +209,16 @@ are ignored and do not fail startup; `enabled: true` logs one startup warning,
 
 ## 7. Eval harness
 
-Plugin quality is tracked by a pure-Go scorecard harness under
-`internal/mcp/memory/conformance/eval/`. Operators rarely run it locally; CI runs it
-nightly per plugin and on every PR that touches plugin code. The runbook lives at
-[../eval/README.md](../eval/README.md).
+Use the [memory benchmark](../eval/memory_benchmark.md) to measure RAG locally
+or against a deployed MCP endpoint. Both modes reject `--plugin=pageindex`.
+
+The [scorecard harness](../eval/README.md) uses stub storage and leaves
+unavailable metrics as `n/a`. Evaluation runs locally or by manual workflow dispatch.
 
 Two top-level Make targets:
 
 ```bash
-# Run the §7.3 suite for a plugin against the per-PR run directory.
+# Write a RAG scorecard for this revision.
 make eval-plugin PLUGIN=rag
 
 # Re-capture the frozen Phase-1 baseline. Reviewers only.
@@ -244,8 +230,8 @@ The frozen Phase-1 baseline lives at
 It is committed once and **never overwritten** without a `CHANGELOG.md` entry and a
 documented baseline reset (proposal §7.5).
 
-The plugin index page at [../eval/plugin_scorecard.md](../eval/plugin_scorecard.md) lists
-every plugin's latest scorecard.
+The plugin index page at [../eval/plugin_scorecard.md](../eval/plugin_scorecard.md) links
+to frozen and archived results.
 
 ## 8. Telemetry
 
@@ -266,7 +252,6 @@ to the user's own credentials.
 | Symptom                                                                                   | Likely cause                                                                                                     | Action                                                                                            |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Tool returns `INVALID_ARGUMENT` with `available_plugins=[...]`                            | Caller passed an unknown plugin name (typo, version mismatch, future plugin not yet shipped).                    | Pass one of the listed names, or omit the field to use `default_plugin`.                          |
-| Tool returns `NOT_FOUND` with hint "path exists under plugin=A; pass plugin=A to read it" | Path was written via plugin A and the current call is pinned to plugin B (or vice versa).                        | Re-issue the call with `plugin=A`. The manager does not silently cross plugins by design.         |
 | Tool returns `INVALID_ARGUMENT` "pageindex plugin is disabled; rag is the supported memory backend" | The caller selected `pageindex` (`plugin="pageindex"`, or `MemoryPlugin.PAGEINDEX` in GraphQL). PageIndex is disabled; no configuration enables it. | Drop the `plugin` field or pass one of `available_plugins` (e.g. `rag`). See Section 6.1. |
 | Startup WARN about a PageIndex block or `default_plugin: pageindex` | Stale configuration. The block is ignored and the default resolves to `rag`. | Remove the `pageindex` block and set `default_plugin: rag`. |
 | Single startup WARN about deprecated `settings.mcp.files.*`                               | Legacy-config shim translated old keys.                                                                          | Move keys to `settings.mcp.tools.memory.plugins.rag.*` before the shim is removed (post-Phase 3). |
