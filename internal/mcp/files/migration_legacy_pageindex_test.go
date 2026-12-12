@@ -6,14 +6,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLegacyPageIndexDataSurvivesStartup verifies the retirement leaves an
-// existing index private and intact while ordinary file operations still work.
+// TestLegacyPageIndexDataSurvivesStartup checks fresh and previously upgraded SQLite installations.
 func TestLegacyPageIndexDataSurvivesStartup(t *testing.T) {
 	testLegacyPageIndexDataSurvivesStartup(t, newTestService(t, versionsTestSettings(), nil))
 }
 
-// TestLegacyPageIndexDataSurvivesPostgresStartup runs the same compatibility
-// contract against the production database dialect in an isolated schema.
+// TestLegacyPageIndexDataSurvivesPostgresStartup checks the same contract in an isolated PostgreSQL schema.
 func TestLegacyPageIndexDataSurvivesPostgresStartup(t *testing.T) {
 	testLegacyPageIndexDataSurvivesStartup(t, newPostgresOverlayFixture(t).svc)
 }
@@ -21,39 +19,64 @@ func TestLegacyPageIndexDataSurvivesPostgresStartup(t *testing.T) {
 func testLegacyPageIndexDataSurvivesStartup(t *testing.T, svc *Service) {
 	t.Helper()
 	ctx := t.Context()
-	user := AuthContext{APIKeyHash: "legacy-user", APIKey: "legacy-fixture", UserIdentity: "user:fixture"}
-	owner := AuthContext{APIKeyHash: legacyPageIndexIdentity}
-	ownerCtx := contextWithSystemOwner(ctx, legacyPageIndexOwner)
-	const project, userFile, catalog = "project", "/note.txt", "/pageindex/catalog.json"
-	const original = "existing user contents"
-	const tree = "legacy catalog contents"
-	key := pageIndexStorageProject(user.APIKeyHash, project)
+	db := svc.db
+	// Fresh installs and restarts at step 3 need no private index metadata.
+	tableQuery := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'mcp_pageindex_tenants'"
+	if svc.isPostgres {
+		tableQuery = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'mcp_pageindex_tenants'"
+	}
+	require.NoError(t, RunMigrations(ctx, db, nil))
+	var tables int
+	require.NoError(t, db.QueryRowContext(ctx, tableQuery).Scan(&tables))
+	require.Zero(t, tables)
+	version, err := readFileMigrationVersion(ctx, db, svc.isPostgres, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, version)
 
-	_, err := svc.Write(ctx, user, project, userFile, original, encodingUTF8, 0, WriteModeTruncate)
+	// Simulate an installation that previously completed the retired step.
+	const key = "tenant-1b1c15fad55a93ef8ece9fe8922a3422829857b2c786e66ba2e847f0a768a9a0"
+	const catalog = "/pageindex/index.json"
+	owner := AuthContext{APIKeyHash: "system:pageindex"}
+	private := contextWithSystemOwner(ctx, "pageindex")
+	written, err := svc.WriteWith(private, owner, key, catalog, "legacy catalog", encodingUTF8, 0, WriteModeTruncate,
+		WriteOpts{SystemOwner: "pageindex", SkipRAGIndex: true})
 	require.NoError(t, err)
-	_, err = svc.WriteWith(ownerCtx, owner, key, catalog, tree, encodingUTF8, 0, WriteModeTruncate, WriteOpts{SystemOwner: legacyPageIndexOwner})
+	_, err = db.ExecContext(ctx, "CREATE TABLE mcp_pageindex_tenants (storage_project TEXT PRIMARY KEY, tenant TEXT NOT NULL)")
 	require.NoError(t, err)
-	// Seed the starting checkpoint of an older installation.
-	_, err = svc.db.ExecContext(ctx, "UPDATE mcp_file_schema_migrations SET version = 3")
+	_, err = db.ExecContext(ctx, rebindSQL("INSERT INTO mcp_pageindex_tenants VALUES (?, 'alpha')", svc.isPostgres), key)
 	require.NoError(t, err)
-	require.NoError(t, RunMigrations(ctx, svc.db, nil))
-	require.NoError(t, RunMigrations(ctx, svc.db, nil))
+	_, err = db.ExecContext(ctx, "INSERT INTO mcp_file_schema_migrations (version) VALUES (4)")
+	require.NoError(t, err)
+	user := AuthContext{APIKeyHash: "alpha", APIKey: "fixture", UserIdentity: "user:fixture"}
+	for _, content := range []string{"original", "updated"} {
+		_, err = svc.Write(ctx, user, "project", "/note.txt", content, encodingUTF8, 0, WriteModeTruncate)
+		require.NoError(t, err)
+	}
 
-	var ownerKey string
-	require.NoError(t, svc.db.QueryRowContext(ctx, rebindSQL("SELECT tenant FROM mcp_pageindex_tenants WHERE storage_project = ?", svc.isPostgres), key).Scan(&ownerKey))
-	require.Equal(t, user.APIKeyHash, ownerKey)
-	legacy, err := svc.Read(ownerCtx, owner, key, catalog, 0, -1)
+	require.NoError(t, RunMigrations(ctx, db, nil))
+	version, err = readFileMigrationVersion(ctx, db, svc.isPostgres, false)
 	require.NoError(t, err)
-	require.Equal(t, tree, legacy.Content)
-	listed, err := svc.List(ctx, user, key, "", 8, 100)
+	require.EqualValues(t, 4, version)
+	var tenant string
+	require.NoError(t, db.QueryRowContext(ctx, rebindSQL("SELECT tenant FROM mcp_pageindex_tenants WHERE storage_project = ?", svc.isPostgres), key).Scan(&tenant))
+	require.Equal(t, "alpha", tenant)
+	legacy, err := svc.Read(private, owner, key, catalog, 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, written.Version, legacy.Version)
+	require.Equal(t, "legacy catalog", legacy.Content)
+	// Keep the storage identity constant to isolate the owner predicate.
+	listed, err := svc.List(ctx, owner, key, "", 8, 100)
 	require.NoError(t, err)
 	require.Empty(t, listed.Entries)
-	before, err := svc.Read(ctx, user, project, userFile, 0, -1)
+	history, err := svc.ListVersions(ctx, user, "project", "/note.txt")
 	require.NoError(t, err)
-	require.Equal(t, original, before.Content)
-	_, err = svc.Write(ctx, user, project, userFile, "updated", encodingUTF8, 0, WriteModeTruncate)
+	require.NotEmpty(t, history)
+	snapshot, err := svc.ReadVersion(ctx, user, "project", "/note.txt", history[0].ID)
 	require.NoError(t, err)
-	after, err := svc.Read(ctx, user, project, userFile, 0, -1)
+	require.Equal(t, "original", string(snapshot.Content))
+	_, err = svc.Write(ctx, user, "project", "/note.txt", "after restart", encodingUTF8, 0, WriteModeTruncate)
 	require.NoError(t, err)
-	require.Equal(t, "updated", after.Content)
+	current, err := svc.Read(ctx, user, "project", "/note.txt", 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, "after restart", current.Content)
 }
