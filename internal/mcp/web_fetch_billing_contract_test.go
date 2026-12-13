@@ -36,8 +36,8 @@ func TestWebFetchBillingAuditAfterFailure(t *testing.T) {
 					return nil, errors.New("private-error-canary")
 				})
 			require.NoError(t, err)
-			server := &Server{webFetch: tool, callLogger: recorder, logger: log.Logger}
-			result, err := server.handleWebFetch(context.Background(), makeReq(map[string]any{"url": tc.url}))
+			server := &Server{callLogger: recorder, logger: log.Logger}
+			result, err := server.auditedHandler("web_fetch", oneapi.PriceWebFetch, tool.Handle)(context.Background(), makeReq(map[string]any{"url": tc.url}))
 			require.NoError(t, err)
 			require.True(t, result.IsError)
 			require.Equal(t, tc.bills, bills)

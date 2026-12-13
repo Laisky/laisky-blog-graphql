@@ -37,27 +37,24 @@ jobs:
         run: |
           gofmt -w \
             ./internal/mcp/files \
-            ./internal/mcp/memory/plugins/pageindex \
             ./internal/mcp/memory/benchmark \
             ./cmd/memory-bench
           git diff --check
           go test -v -race -cover \
             ./internal/mcp/files \
-            ./internal/mcp/memory/plugins/pageindex \
             ./internal/mcp/memory/benchmark \
             ./cmd/memory-bench
           go vet \
             ./internal/mcp/files \
-            ./internal/mcp/memory/plugins/pageindex \
             ./internal/mcp/memory/benchmark \
             ./cmd/memory-bench
 
-      - name: Run both current plugins
+      - name: Run the RAG benchmark
         run: |
           set -euo pipefail
           rm -rf /tmp/memory-benchmark-results
           head_sha="$(git rev-parse HEAD)"
-          for plugin in rag pageindex; do
+          for plugin in rag; do
             go run ./cmd/memory-bench \
               --backend=local \
               --plugin="$plugin" \
@@ -87,7 +84,7 @@ jobs:
           from pathlib import Path
 
           root = Path('/tmp/memory-benchmark-results')
-          reports = {name: json.loads((root / name / 'report.json').read_text()) for name in ('rag', 'pageindex')}
+          reports = {name: json.loads((root / name / 'report.json').read_text()) for name in ('rag',)}
           for name, report in reports.items():
               quality = report['quality']
               if report.get('status') != 'valid' or quality.get('failed_queries', 0) != 0 or quality.get('error_rate', 0) != 0:
@@ -107,10 +104,8 @@ jobs:
               '',
               '## Method',
               '',
-              '- The same runner and dataset are used for both plugins.',
               '- Backend: real in-process production plugin over an isolated SQLite file service.',
               '- RAG: production RAG plugin and file-service lexical/raw fallback.',
-              '- PageIndex: production PageIndex plugin, Markdown indexer, SystemFS tree persistence, and tree-search loop with deterministic StubLLM.',
               '- Settings: top-k 5, min-score 0.20, concurrency 1, one warm-up, three timed repetitions, seed 42.',
               '- Local latency is diagnostic only; deployed MCP results are required for production SLO decisions.',
               '- Baselines are replaced only when this manually dispatched workflow receives `replace_baselines=true`.',
@@ -120,7 +115,7 @@ jobs:
               '| Plugin | Status | Failed | Recall@5 | Precision@5 | nDCG@5 | MRR | Hit@5 | Evidence recall | Retrieval abstention | Unexpected retrieval | Error rate | Search p50 ms | Search p95 ms | Index-ready p95 ms |',
               '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
           ]
-          for name in ('rag', 'pageindex'):
+          for name in ('rag',):
               report = reports[name]
               quality = report['quality']
               operations = report['operational']
@@ -143,7 +138,6 @@ jobs:
               '## Interpretation',
               '',
               'These numbers are valid regression-smoke baselines for the exact repository fixture, not public benchmark leaderboard claims. '
-              'PageIndex uses a deterministic StubLLM so the local run measures production persistence, tree construction, traversal, ranking, and result shaping without provider variance; it does not estimate the quality or latency of a production reasoning model. '
               'Because the fixed reader is disabled, the abstention columns measure retrieval behavior rather than generated-answer hallucination. '
               'The explicitly requested `mcp` backend job remains the authoritative end-to-end operational measurement.',
               '',
@@ -151,7 +145,7 @@ jobs:
           destination.write_text('\n'.join(lines))
 
           replace = os.environ.get('REPLACE_BASELINES', '').lower() == 'true'
-          for name in ('rag', 'pageindex'):
+          for name in ('rag',):
               baseline_dir = Path('docs/eval/baselines/local') / name
               baseline_report = baseline_dir / 'report.json'
               if replace or not baseline_report.exists():
@@ -167,7 +161,6 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add \
             internal/mcp/files \
-            internal/mcp/memory/plugins/pageindex \
             internal/mcp/memory/benchmark \
             cmd/memory-bench \
             docs/eval/current_plugins_local_smoke.md \

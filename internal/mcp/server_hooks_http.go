@@ -14,6 +14,7 @@ import (
 	errors "github.com/Laisky/errors/v2"
 	logSDK "github.com/Laisky/go-utils/v6/log"
 	"github.com/Laisky/zap"
+	"github.com/Laisky/zap/zapcore"
 	mcp "github.com/mark3labs/mcp-go/mcp"
 	srv "github.com/mark3labs/mcp-go/server"
 
@@ -31,6 +32,9 @@ func newMCPHooks(logger logSDK.Logger) *srv.Hooks {
 	hooks := &srv.Hooks{}
 
 	hooks.AddBeforeAny(func(ctx context.Context, id any, method mcp.MCPMethod, message any) {
+		if !logger.Core().Enabled(zapcore.DebugLevel) {
+			return
+		}
 		fields := hookLogFields(ctx, id, method)
 		if message != nil {
 			fields = append(fields, zap.String("request", redactHookPayload(message)))
@@ -39,6 +43,9 @@ func newMCPHooks(logger logSDK.Logger) *srv.Hooks {
 	})
 
 	hooks.AddOnSuccess(func(ctx context.Context, id any, method mcp.MCPMethod, message any, result any) {
+		if !logger.Core().Enabled(zapcore.InfoLevel) {
+			return
+		}
 		fields := hookLogFields(ctx, id, method)
 		if result != nil {
 			fields = append(fields, zap.String("response", redactHookPayload(result)))
@@ -47,12 +54,20 @@ func newMCPHooks(logger logSDK.Logger) *srv.Hooks {
 	})
 
 	hooks.AddOnError(func(ctx context.Context, id any, method mcp.MCPMethod, message any, err error) {
+		downgrade := shouldDowngradeMCPErrorLog(method, err)
+		level := zapcore.ErrorLevel
+		if downgrade {
+			level = zapcore.DebugLevel
+		}
+		if !logger.Core().Enabled(level) {
+			return
+		}
 		fields := hookLogFields(ctx, id, method)
 		if message != nil {
 			fields = append(fields, zap.String("request", redactHookPayload(message)))
 		}
 		fields = append(fields, zap.Error(err))
-		if shouldDowngradeMCPErrorLog(method, err) {
+		if downgrade {
 			logger.Debug("mcp request failed (non-critical)", fields...)
 			return
 		}

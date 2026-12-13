@@ -1,6 +1,6 @@
 # MCP Memory Quantitative Benchmark
 
-This runbook evaluates the current `rag` and `pageindex` plugins with one shared
+This runbook evaluates the supported `rag` backend with the existing
 scorecard. It complements `cmd/eval-plugin`: the older command is useful for
 conformance and RAGAS-oriented metric tests, while `cmd/memory-bench` performs corpus
 write, index-readiness, retrieval, optional answer generation, artifact creation, and
@@ -8,10 +8,15 @@ regression comparison.
 
 Research and metric rationale are recorded in
 [`docs/ref/agent_memory_benchmarks_2026.md`](../ref/agent_memory_benchmarks_2026.md).
-The latest validated deterministic baselines are recorded in
-[`docs/eval/current_plugins_local_smoke.md`](current_plugins_local_smoke.md).
+See the [captured local results](current_plugins_local_smoke.md) for the exact
+revision and dataset. PageIndex scores in historical reports are archival.
 
 ## Execution modes
+
+Both `--backend=local` and `--backend=mcp` accept only `--plugin=rag`. The CLI
+rejects `--plugin=pageindex` before opening a local database or starting a remote
+session, even with an older server. To reproduce an archived result, check out
+the revision recorded in that report.
 
 ### Deployed MCP — authoritative
 
@@ -34,24 +39,16 @@ go run ./cmd/memory-bench \
   --out=docs/eval/runs/live/rag
 ```
 
-Run the same command with `--plugin=pageindex` and otherwise identical settings for a
-fair comparison.
-
 ### Local current-plugin smoke — deterministic, opt-in
 
-This mode constructs the real Go plugins against an isolated SQLite-backed file
-service:
-
-- RAG uses `plugins/rag.Plugin` and the production file service's lexical/raw fallback;
-- PageIndex uses `plugins/pageindex.Plugin`, the real Markdown indexer, private
-  `SystemFS`, tree persistence, and search loop; external model variance is removed by
-  injecting the repository's deterministic `StubLLM`.
+This mode constructs the production RAG plugin against an isolated
+SQLite-backed FileIO service with lexical/raw fallback.
 
 ```bash
 make memory-bench-current
 ```
 
-Equivalent direct commands:
+Equivalent direct command:
 
 ```bash
 go run ./cmd/memory-bench \
@@ -66,25 +63,11 @@ go run ./cmd/memory-bench \
   --repetitions=3 \
   --seed=42 \
   --out=docs/eval/runs/local/rag
-
-go run ./cmd/memory-bench \
-  --backend=local \
-  --plugin=pageindex \
-  --dataset=tests/eval/memory_bench_smoke.jsonl \
-  --format=canonical \
-  --top-k=5 \
-  --min-score=0.20 \
-  --concurrency=1 \
-  --warmup=1 \
-  --repetitions=3 \
-  --seed=42 \
-  --out=docs/eval/runs/local/pageindex
 ```
 
 Local quality results are valid regression evidence for the exact deterministic
 fixture. Local latency is diagnostic only and must not be compared with production
-SLOs. PageIndex's local `StubLLM` makes tree traversal reproducible; it does not model
-the quality or latency of the production reasoning model.
+SLOs.
 
 ## What is measured
 
@@ -185,10 +168,10 @@ Each question receives an isolated path prefix. History sessions become document
 ```bash
 go run ./cmd/memory-bench \
   --backend=mcp \
-  --plugin=pageindex \
+  --plugin=rag \
   --dataset=/data/locomo10.json \
   --format=locomo \
-  --out=docs/eval/runs/locomo/pageindex
+  --out=docs/eval/runs/locomo/rag
 ```
 
 Each conversation session becomes a Markdown document. Evidence dialog IDs are mapped
@@ -257,7 +240,7 @@ two-sided sign-flip permutation test over per-query nDCG differences.
 ## Fair-comparison checklist
 
 - Use identical dataset bytes, top-k, minimum score, answerer, and prompt.
-- Run both plugins against the same build, database class, network location, and load.
+- Compare RAG runs using the same database class, network location and load.
 - Keep concurrency, warm-up, repetitions, timeout, and cold/warm policy fixed.
 - Use multiple repetitions for latency; never gate on one remote call.
 - Inspect ability slices and failed cases, not only aggregate averages.
@@ -268,19 +251,16 @@ two-sided sign-flip permutation test over per-query nDCG differences.
 
 The following evaluation workflows use **only `workflow_dispatch`**. Opening or
 updating a PR does not run them, and their former nightly schedules are removed.
-Benchmark commands, datasets, comparison thresholds, and baselines are unchanged.
+The benchmark workflows run RAG only.
 
 | Workflow | Manual behavior |
 |---|---|
-| `memory-benchmark.yml` | Runs its existing unit/race/coverage/vet job and local RAG/PageIndex regression gates. Deployed MCP jobs run only when `run_live=true` (default: false). |
-| `memory-benchmark-results.yml` | Runs both local plugins and uploads exact reports. Leave `pr_number` blank for artifacts only; set it to publish to that PR. |
-| `memory-benchmark-capture.yml` | Retains its existing manual capture/commit behavior. Replacing existing baselines still requires `replace_baselines=true`. |
-| `eval-nightly.yml` | Runs the existing evaluation harness manually and uploads scorecards. The filename/name is historical; there is no nightly schedule or automatic PR comment. |
+| `memory-benchmark.yml` | Runs its existing unit/race/coverage/vet job and the local RAG regression gate. Deployed MCP jobs run only when `run_live=true` (default: false). |
+| `memory-benchmark-results.yml` | Runs the local RAG benchmark and uploads the report. Leave `pr_number` blank for artifacts only; set it to publish to that PR. |
+| `memory-benchmark-capture.yml` | Captures local RAG results and commits the report. Replacing the RAG baseline requires `replace_baselines=true`. |
+| `eval-nightly.yml` | Runs the RAG scorecard harness manually and uploads its output. |
 
-No new workflow or job is introduced. The benchmark workflow's bundled unit job is
-also manual; it was not moved into another automatic workflow. Independent `ci`,
-`lint`, and CodeQL configurations are unchanged, including the existing full test
-suite in `lint.yml`. Test sources are not deleted or disabled.
+For the automatic test selection, see [the fast-CI policy](../manual/fast_ci.md).
 
 In GitHub, open **Actions**, select the workflow, choose **Run workflow**, and select
 the branch to test. To publish a result to a PR, select that PR's head branch in this

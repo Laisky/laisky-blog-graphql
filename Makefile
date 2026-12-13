@@ -80,12 +80,10 @@ eval-baseline-rag:
 memory-bench-test:
 	go test -v -race -cover \
 		./internal/mcp/files \
-		./internal/mcp/memory/plugins/pageindex \
 		./internal/mcp/memory/benchmark \
 		./cmd/memory-bench
 	go vet \
 		./internal/mcp/files \
-		./internal/mcp/memory/plugins/pageindex \
 		./internal/mcp/memory/benchmark \
 		./cmd/memory-bench
 
@@ -110,7 +108,6 @@ memory-bench-local:
 .PHONY: memory-bench-current
 memory-bench-current:
 	$(MAKE) memory-bench-local PLUGIN=rag
-	$(MAKE) memory-bench-local PLUGIN=pageindex
 
 .PHONY: memory-bench-live
 memory-bench-live:

@@ -64,11 +64,10 @@ against the file whose history it reads. A version names one physical file, so
 the write cannot store the snapshot in another layer, for example in `@DEFAULT`
 after the project's override was deleted between the two steps.
 
-The plugin contract does not promise rollback of every post-write error. (PageIndex,
-which could fail after the file content commit, is disabled; see
-[memory plugins §6](mcp_memory_plugins.md#6-pageindex-phase-2).) This change
-does not add operation-ID deduplication or automatic retries. On an ambiguous
-error, inspect the live file before another explicit edit.
+RAG handles restores. An explicit [PageIndex selection](mcp_memory_plugins.md#6-pageindex-retirement)
+returns `INVALID_ARGUMENT`. The plugin contract does not promise rollback of every
+post-write error. On an ambiguous error, inspect the live file before another
+explicit edit. There is no automatic retry or operation-ID deduplication.
 
 Historical invalid UTF-8 is returned as base64 with `content_encoding="base64"`.
 Do not interpret it as literal UTF-8 content. The text-only restore rejects
@@ -83,7 +82,7 @@ missing history dependencies never advertise nonfunctional history tools.
 When injected, the three adapters use the ordinary tool registry, discovery and
 zero-price audit wrapper. Their content is included in FileIO log redaction.
 
-`concurrency_history_tools_test.go` supplies RAG/PageIndex, independent database
+`concurrency_history_tools_test.go` exercises RAG with independent database
 pools, stale restore/no-side-effects, exact IDs, insertion between pages,
 delete/recreate, malformed IDs and old binary history cases. The HTTP registrar
 and live MCP discovery have separate tests. These Go tests must be executed with

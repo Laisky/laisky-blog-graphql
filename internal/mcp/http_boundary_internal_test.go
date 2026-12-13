@@ -131,9 +131,8 @@ func TestMCPHTTPResponseSecurityWire(t *testing.T) {
 				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					payload := []byte(r.URL.Query().Get("value"))
 					if buffered {
-						captured := newCaptureResponseWriter()
-						captured.Header().Set("Content-Type", contentType)
-						writeCapturedResponse(w, captured, payload)
+						w.Header().Set("Content-Type", contentType)
+						_, _ = writeMCPResponse(w, payload)
 						return
 					}
 					writer := newLoggingResponseWriter(w, 32)

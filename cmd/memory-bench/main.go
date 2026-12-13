@@ -206,7 +206,7 @@ func parseFlags() cliConfig {
 	flag.StringVar(&cfg.endpoint, "endpoint", os.Getenv("MCP_ENDPOINT"), "MCP Streamable HTTP endpoint; defaults to MCP_ENDPOINT.")
 	flag.StringVar(&cfg.authorizationEnv, "authorization-env", "MCP_AUTHORIZATION", "Environment variable containing the full Authorization header value.")
 	flag.StringVar(&cfg.protocolVersion, "protocol-version", benchmark.DefaultProtocolVersion, "MCP protocol version.")
-	flag.StringVar(&cfg.plugin, "plugin", "rag", "Memory plugin: rag or pageindex.")
+	flag.StringVar(&cfg.plugin, "plugin", "rag", "Memory plugin: rag.")
 	flag.StringVar(&cfg.project, "project", "", "Isolated project namespace; generated when omitted.")
 	flag.StringVar(&cfg.datasetPath, "dataset", "", "Dataset file or BEAM scenario directory.")
 	flag.StringVar(&cfg.datasetFormat, "format", "auto", "Dataset format: auto, canonical, longmemeval, locomo, memoryagentbench, or beam.")

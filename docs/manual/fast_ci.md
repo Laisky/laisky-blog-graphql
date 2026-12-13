@@ -26,8 +26,7 @@ the named unit tests listed in `.scripts/fast_ci_tests.json`, covering `cmd`,
 `internal/mcp/imageproc`, `internal/mcp/storage`, `internal/mcp/tools`,
 `internal/web/arweave/controller`, `internal/web/general/controller`, `library/search/firecrawl`,
 `library/search/bing`, `library/memlimit`, `internal/mcp/files`, `internal/mcp/memory/plugin`,
-`internal/mcp/memory/plugins/pageindex`, `library/db/postgres` and
-`internal/mcp/calllog`. The MCP ingress
+`library/db/postgres` and `internal/mcp/calllog`. The MCP ingress
 selections cover API key validation at every entrypoint (transport, console APIs,
 ask_user console, GraphQL shared fields), caching, flood bounds, outage
 fail-closed behavior, production wiring, the prod-mode refusal of disabled
@@ -92,47 +91,12 @@ or failed tests, unsuccessful processes and missing package completion. Its
 JSON receipt records source, toolchain, command exits and elapsed time. Counts
 and selected tests must be deliberately reviewed when changing the manifest.
 
-PageIndex is disabled (2026-11-27); RAG is the supported memory backend. Seven
-named tests guard that decision without a database: a stale PageIndex block or
-`default_plugin: pageindex` registers only rag and never fails startup
-(`cmd`), an explicit `pageindex` selection returns INVALID_ARGUMENT on the
-manager, the MCP file and memory tools and GraphQL, and `.txt -> .md`,
-`.md -> .pdf` and `.md -> .txt` renames move bytes and history with only the
-RAG outbox jobs (`internal/mcp/files`, SQLite).
-
-The dormant PageIndex package selection (issues #85 and #91) is fourteen unit tests, one per
-guarantee, against fake models, fake clocks and one synthetic loopback Responses
-server, so no external network, database or wall-clock budget is involved:
-
-- per-document call and token ceilings that do not grow with the heading, root or
-  table-of-contents count;
-- the tenant and global rolling ceilings, strict over every window-long interval
-  (random admissions, refunds and late settlements over eight windows);
-- output tokens reserved before dispatch, so provider-reported spend stays within
-  the per-document and tenant ceilings;
-- the provider contract: the request every gateway receives, and how each answer
-  shape of OpenAI and of OpenAI-compatible gateways is classified and charged;
-- settlement at completion time, so a slow call's charge is not refilled away;
-- every retry admitted by the budgets;
-- the degraded-reason classification, including structural truncation;
-- cancellation polled while Markdown is parsed, and the empty-heading crash;
-- goldmark's work bounds decided before parsing;
-- heading extraction identical to the previous parser on the repository's
-  documents.
-
-They take about 0.3 s together (1.1 s for the whole package's selected and review
-tests, measured on 2026-11-15). Persistence and refresh through SQLite, fairness
-across tenants, cache reuse, truncated answers, fallback-scanner parity, retry
-classification, node accounting, the search fallback and the timing and allocation
-ratios are deliberate acceptance, as is the live provider contract
-(`TestLiveResponsesProviderContract`, which needs `PAGEINDEX_CONTRACT_BASE_URL` and
-`PAGEINDEX_CONTRACT_API_KEY` and spends a few hundred tokens).
-The race run also skips the timing assertions:
-
-```sh
-go test -count=1 ./internal/mcp/memory/plugins/pageindex
-go test -race -count=3 ./internal/mcp/memory/plugins/pageindex
-```
+The fast tests cover RAG routing after PageIndex retirement. Stale settings
+resolve to RAG at startup. Explicit PageIndex requests fail in the manager,
+MCP tools and GraphQL. SQLite tests cover extension-changing renames and
+`TestLegacyPageIndexDataSurvivesStartup` checks that startup skips PageIndex
+setup and preserves existing private data. The PostgreSQL variant runs during
+deliberate acceptance.
 
 The memory-plugin single-execution selections pin the removal of shadow replay
 (proposal §7.8). `TestFileToolMutationsExecuteOnce` (`internal/mcp/files`, SQLite)
@@ -280,6 +244,11 @@ the chosen ref. Local equivalents remain supported:
 # Full Go behavior, race and coverage; complete read-only quality checks.
 make test
 make lint
+
+# Local checks for retirement rules, operator links and pipeline audit records.
+bash .scripts/check_pure_go_test.sh
+python3 .scripts/test_memory_manual_links.py
+go test -race -count=1 ./internal/mcp -run '^TestMCPPipelineAuditWireContract$'
 
 # Protocol and repeated session ownership acceptance.
 go test -race -count=1 -timeout 5m -v ./internal/mcp -run 'TestMCPStableSDK|TestServerSupportsMCPProtocol|TestServerKeepsLegacyMCP'

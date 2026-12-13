@@ -31,12 +31,12 @@ supersedes_on_acceptance:
 > responsibilities before the response-enforcement gate (`search.enforce_summary`) is
 > turned on.
 
-> **Status update (2026-11-27).** PageIndex is disabled; RAG is the supported memory
+> **PageIndex retirement.** RAG is the supported memory
 > backend and the only live summary producer. The transactional PageIndex publisher of
 > §4.5 (`PublishPluginSummaryAndState`) was removed with the other PageIndex-only FileIO
 > state APIs, so FileIO mutations never depend on a search index. The PageIndex parts of
-> this proposal describe the dormant package only; see
-> [the memory plugin manual](../manual/mcp_memory_plugins.md#6-pageindex-phase-2).
+> this proposal describe the historical implementation. See
+> [the memory plugin manual](../manual/mcp_memory_plugins.md#6-pageindex-retirement).
 
 ## 1. Background
 
@@ -97,8 +97,8 @@ Relevant implementation anchors:
 - [RAG search result mapping](../../internal/mcp/files/service_search.go#L181)
 - [raw-file search fallback](../../internal/mcp/files/service_search.go#L207)
 - [MCP tool result serialization](../../internal/mcp/tools/file_search.go#L57)
-- [PageIndex tree](../../internal/mcp/memory/plugins/pageindex/tree.go#L3)
-- [PageIndex search mapping](../../internal/mcp/memory/plugins/pageindex/search_loop.go#L40)
+- [Historical PageIndex tree](https://github.com/Laisky/laisky-blog-graphql/blob/697bbf5cac728d7a9ea33223369327e9a316e35d/internal/mcp/memory/plugins/pageindex/tree.go#L3)
+- [Historical PageIndex search mapping](https://github.com/Laisky/laisky-blog-graphql/blob/697bbf5cac728d7a9ea33223369327e9a316e35d/internal/mcp/memory/plugins/pageindex/search_loop.go#L176-L184)
 
 ### 1.2 Problem
 

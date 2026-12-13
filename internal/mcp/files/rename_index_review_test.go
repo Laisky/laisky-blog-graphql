@@ -67,12 +67,15 @@ func TestRenameOptOutNeverPublishesRAG(t *testing.T) {
 			require.NoError(t, err)
 			wantSummary := "This document describes a local fixture for the native PageIndex search engine."
 			hash := HashFileContent([]byte("quasar source"))
-			published, err := svc.PublishPluginSummary(ctx, auth, "alpha", "/source.txt", PluginSummaryInput{
-				ExpectedContentHash: hash, Summary: wantSummary, WordCount: SummaryWordCount(wantSummary),
-				Status: SummaryStatusReady, Source: SummarySourcePageIndex, GenerationKey: hash,
-			})
+			// Seed persisted state from the retired writer rather than exercising
+			// an obsolete publication path.
+			_, err = svc.db.ExecContext(ctx, `UPDATE mcp_files
+				SET file_summary = ?, summary_content_hash = ?, summary_word_count = ?,
+				    summary_source = ?, summary_generation_key = ?, summary_status = ?
+				WHERE apikey_hash = ? AND project = ? AND path = ? AND system_owner = ''`,
+				wantSummary, hash, SummaryWordCount(wantSummary), SummarySourcePageIndex,
+				hash, SummaryStatusReady, auth.APIKeyHash, "alpha", "/source.txt")
 			require.NoError(t, err)
-			require.True(t, published)
 			beforeCalls := stub.callCount()
 			_, err = svc.Rename(ctx, auth, RenameRequest{Project: "alpha", FromPath: "/source.txt", TargetProject: target, ToPath: "/destination.txt", Overwrite: true})
 			require.NoError(t, err)

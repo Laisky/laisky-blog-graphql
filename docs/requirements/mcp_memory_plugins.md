@@ -111,15 +111,15 @@ Each `FR-*` lists its mapped acceptance criterion from
   `INVALID_ARGUMENT` with the message
   `pageindex plugin is disabled; rag is the supported memory backend` and
   `available_plugins` (e.g. `["rag"]`). Stored `system_owner='pageindex'` rows are left
-  in place; nothing purges or rebuilds them. The package
-  `internal/mcp/memory/plugins/pageindex` remains for offline tooling only.
+  in place. Startup neither creates nor backfills PageIndex tenant associations.
+  Existing data and recorded versions remain intact. The implementation and offline
+  tooling are removed.
   _Acceptance:_ operator manual §6.
 - **FR-18 — FileIO mutations never depend on a search index.** `file_write`,
   `file_delete` and `file_rename` (including cross-project `target_project` moves) do no
   PageIndex catalog, tree, model or state work and run no system-state hook. A rename the
   path rules allow is never refused for indexing reasons (for example `.txt -> .md`,
-  `.md -> .pdf`, `.md -> .txt`). RAG keeps its index-job (outbox) behavior. `SystemFS`
-  and the `system_owner = ?` predicates remain. _Acceptance:_ operator manual §6.2.
+  `.md -> .pdf`, `.md -> .txt`). RAG keeps its index-job (outbox) behavior. The `system_owner = ?` predicates remain. _Acceptance:_ operator manual §6.2.
 
 ## 5. Quality requirements
 
@@ -147,41 +147,24 @@ for the life of v1; a new baseline is only adopted on a deliberate scorecard res
 
 ## 6. Out-of-scope
 
-- `pageindex_plugin` (Phase 2). The Phase 1 binary does not ship the indexer, the
-  Responses-API LLM client, the tree search loop, or the tree-reasoning prompts. Phase 2
-  shipped it; since 2026-11-27 it is disabled and not wired into the server (FR-17).
-- `SystemFS`, the `mcp_files.system_owner` column, and the SQL lint gate (Phase 2).
-  Phase 1 does not introduce a system namespace because no Phase 1 plugin needs one.
-- Session-memory `memory_*` tools gaining a `plugin` argument (deferred per the
-  proposal §2.7 — pinning a backend per session via settings is a cleaner contract).
+- PageIndex and its `SystemFS` writer were retired (FR-17). The
+  `mcp_files.system_owner` column and SQL isolation checks remain required.
 - Anthropic / multi-provider LLM contracts (proposal §3.6). v1 commits to the OpenAI
   Responses API only; this is a Phase 2 / Phase 3 concern when relevant at all.
 - Per-project / per-API-key / per-tenant override maps (rejected in proposal §2.4).
 
 ## 7. Open issues
 
-Tracked in [../proposals/mcp_memory_plugin_manager.md#3-risks--open-questions](../proposals/mcp_memory_plugin_manager.md#3-risks--open-questions):
-
-- §3.1 Cost (Phase 2 concern; Phase 1 has no LLM in the hot path).
-- §3.2 Algorithmic drift from upstream PageIndex (Phase 2).
-- §3.3 Hardening the Go implementation — PDF parser, tokenizer parity (Phase 2).
-- §3.4 Rename / random-IO mismatch (Phase 2).
-- §3.5 Single shared `*files.Service` is a hot dependency (Phase 1 — mitigated by
-  per-plugin metrics + E05 latency gate).
-- §3.6 LLM provider lock-in (Phase 2).
-- §3.7 `mcp_files.system_owner` migration on a populated cluster (Phase 2).
+The shared `*files.Service` remains a critical dependency. Monitor its
+latency using per-plugin metrics and the E05 latency gate. The
+[original risk register](../proposals/mcp_memory_plugin_manager.md#3-risks--open-questions)
+also covers issues specific to the retired engine.
 
 ## 7.1 Phase 2 acceptance status
 
-The Phase 2 wave-B drop lands the `pageindex_plugin` runtime and the foundation
-`system_owner` schema. (Its shadow-replay scaffolding was later removed; see the
-proposal §7.8: every file mutation runs once, on the selected plugin.) The table maps each
-in-scope acceptance criterion to its current verification state. "verified" means
-the implementation is present and at least one test or audit asserts the observable
-contract; "pending" means the bar requires a dataset or wiring step that has not
-landed yet (named explicitly). Since 2026-11-27 PageIndex is disabled (FR-17): A3 and A6
-are superseded, and A4, A7, A11 and A12 hold only for the dormant package as used by
-offline tooling, not for the live server.
+This table records the former Phase 2 acceptance results. The runtime, offline
+tooling and their tests have since been removed. FR-17 and FR-18 define current
+behavior. The A8 isolation requirement still applies to stored system rows.
 
 | Criterion | Coverage                                                                                                             | Status                                                               |
 | --------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |

@@ -505,7 +505,7 @@ in the same project is a no-op; the same path in another project is a real move.
 A rename never waits for indexing and never fails because of a search index. Any extension change the path
 rules allow is accepted (for example `.txt -> .md`, `.md -> .pdf` or `.md -> .txt`), and the bytes are never
 converted. RAG updates its index for the moved paths in the background, so allow a short delay before searching
-them. The PageIndex backend is disabled; see [MCP memory plugins](mcp_memory_plugins.md#6-pageindex-phase-2).
+them. PageIndex is retired. See [MCP memory plugins](mcp_memory_plugins.md#6-pageindex-retirement).
 
 #### Example A: rename one file
 
@@ -770,7 +770,9 @@ project that stores it. For example, a search in `web` while it overrides
 
 An authenticated tenant shares **100 MB (100,000,000 bytes)** of active file content and **65,535 active files** across its physical projects. `@DEFAULT` is counted once, and there is no per-project quota. This does not measure total database space: historical versions, deleted rows, indexing state, and isolated system-owned files have separate lifecycles. New or growing files cannot exceed **4 MB**; the ordinary per-request payload limit can be lower. Existing over-limit files stay readable and deletable. A mutation may reduce or preserve usage in an exceeded dimension without increasing it or newly exceeding another limit.
 
-If PageIndex is enabled, its internal trees and catalogs have a separate **100 MB (100,000,000 bytes)** and **65,535 live files** per authenticated tenant across all projects. They never count against the user's FileIO allowance or appear in FileIO reads, lists, or search. Existing over-limit PageIndex data stays readable and deletable. See [PageIndex storage and upgrade behavior](../proposals/mcp_memory_plugin_manager.md#28-the-systemfs-interface).
+[Legacy PageIndex catalogs and trees](mcp_memory_plugins.md#63-system-namespace)
+remain private and excluded from user storage quotas, reads, lists and search.
+The retired backend has no active quota or cleanup operation.
 
 Atomic FileIO accepts **256 required** and **16 optional** operations, **4 MB submitted write content** and **4 MB cumulative logical file work**. MB means 1,000,000 bytes. For work accounting, a write costs the larger of the previous and resulting size, and a delete costs the removed size. Each operation is counted separately. This is a logical limit, not a WAL/disk-size estimate. Optional work is tried only after required work fits; it may be dropped without failing the required changes. An oversized legacy scope can be cleaned up with ordinary FileIO. A single atomic snapshot returns metadata for at most **4,096 physical files**; this response cap does not reduce tenant storage or file-count allowance.
 

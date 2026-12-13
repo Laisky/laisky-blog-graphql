@@ -18,7 +18,7 @@ import (
 // advisory lock, trigger replacement, or file-table access after completion.
 func TestFileIOStartupCheckpointFastPath(t *testing.T) {
 	for _, postgres := range []bool{false, true} {
-		for _, version := range []int64{fileSchemaVersion, fileSchemaVersion + 1} {
+		for _, version := range []int64{fileSchemaVersion, 4, maxSupportedFileSchemaVersion + 1} {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
 			mock.ExpectQuery(regexp.QuoteMeta(fileMigrationCheckpointQuery(postgres))).
@@ -28,7 +28,7 @@ func TestFileIOStartupCheckpointFastPath(t *testing.T) {
 				called = true
 				return errors.New("migration callback must not run")
 			})
-			if version == fileSchemaVersion {
+			if version <= maxSupportedFileSchemaVersion {
 				require.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, "newer than supported")

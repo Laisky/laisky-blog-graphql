@@ -2,8 +2,8 @@ package files
 
 import "context"
 
-// systemOwnerKey is a private context key used by SystemFS to override the
-// implicit system_owner predicate that user-facing methods use ("").
+// systemOwnerKey scopes storage queries to one namespace. User-facing
+// operations always use the empty owner, excluding legacy system rows.
 type systemOwnerKey struct{}
 
 // contextWithSystemOwner returns a derived context bound to the supplied owner.

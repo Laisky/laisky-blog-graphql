@@ -17,10 +17,11 @@ func TestMCPHTTPResponseSecurity(t *testing.T) {
 			t.Run(contentType+map[bool]string{false: "/stream", true: "/buffered"}[buffered], func(t *testing.T) {
 				response := httptest.NewRecorder()
 				if buffered {
-					captured := newCaptureResponseWriter()
-					captured.Header().Set("Content-Type", contentType)
-					captured.WriteHeader(http.StatusBadRequest)
-					writeCapturedResponse(response, captured, []byte(payload))
+					response.Header().Set("Content-Type", contentType)
+					setMCPResponseHeaders(response.Header())
+					response.WriteHeader(http.StatusBadRequest)
+					_, err := writeMCPResponse(response, []byte(payload))
+					require.NoError(t, err)
 				} else {
 					writer := newLoggingResponseWriter(response, 4096)
 					writer.Header().Set("Content-Type", contentType)

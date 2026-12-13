@@ -10,6 +10,7 @@ import (
 	logSDK "github.com/Laisky/go-utils/v6/log"
 	"github.com/Laisky/zap"
 	mcp "github.com/mark3labs/mcp-go/mcp"
+	srv "github.com/mark3labs/mcp-go/server"
 
 	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp/calllog"
@@ -17,28 +18,6 @@ import (
 	"github.com/Laisky/laisky-blog-graphql/library/billing/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/log"
 )
-
-// handleWebSearch runs the web_search tool through the shared audit wrapper.
-func (s *Server) handleWebSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.webSearch != nil {
-		exec = s.webSearch.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "web_search", oneapi.PriceWebSearch, "web search is not configured", exec)
-}
-
-// handleWebFetch executes the web_fetch MCP tool. The context carries request metadata,
-// and the request supplies the target URL. It returns a structured response when the
-// fetch succeeds or a tool error when processing fails.
-func (s *Server) handleWebFetch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.webFetch != nil {
-		exec = s.webFetch.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "web_fetch", oneapi.PriceWebFetch, "web fetch is not configured", exec)
-}
 
 // apiKeyFromContext returns the API key the transport gate verified for this
 // request, or empty when the caller presented none. A raw header is never
@@ -60,8 +39,6 @@ type billingAttemptState struct {
 	// whether the operation succeeded, not whether quota was spent.
 	outcome oneapi.BillingOutcome
 }
-
-type toolExecutor func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error)
 
 // withBillingAttemptTracking attaches mutable billing attempt state to one tool invocation.
 // Parameters:
@@ -191,38 +168,18 @@ func (s *Server) recordAndReportToolInvocation(ctx context.Context, toolName str
 	s.reportMissingCentralizedBilling(ctx, apiKey, toolName)
 }
 
-// executeToolHandler runs a tool handler, then records both local and centralized billing logs.
-// Parameters:
-//   - ctx: request context for the MCP call.
-//   - req: MCP call request.
-//   - toolName: MCP tool name in snake_case.
-//   - baseCost: configured tool cost in OneAPI quota units.
-//   - unavailableMessage: user-facing error when the tool is not configured.
-//   - exec: bound tool handler method or nil when the tool is unavailable.
-//
-// Returns:
-//   - MCP tool result from the handler or an availability error result.
-//   - wrapped Go error when the handler returned one.
-func (s *Server) executeToolHandler(ctx context.Context, req mcp.CallToolRequest, toolName string, baseCost oneapi.Price, unavailableMessage string, exec toolExecutor) (*mcp.CallToolResult, error) {
-	apiKey := apiKeyFromContext(ctx)
-	args := argumentsMap(req.Params.Arguments)
-	trackedCtx := withBillingAttemptTracking(ctx)
-
-	if exec == nil {
-		result := mcp.NewToolResultError(unavailableMessage)
-		s.recordAndReportToolInvocation(trackedCtx, toolName, apiKey, args, time.Now().UTC(), 0, baseCost.Int(), result, nil)
-		return result, nil
-	}
-
-	start := time.Now().UTC()
-	result, err := exec(trackedCtx, req)
-	duration := time.Since(start)
-	s.recordAndReportToolInvocation(trackedCtx, toolName, apiKey, args, start, duration, baseCost.Int(), result, err)
-	if err != nil {
+// auditedHandler adds invocation-level logging and billing to a configured tool.
+func (s *Server) auditedHandler(toolName string, price oneapi.Price, exec srv.ToolHandlerFunc) srv.ToolHandlerFunc {
+	baseCost := price.Int()
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		apiKey := apiKeyFromContext(ctx)
+		trackedCtx := withBillingAttemptTracking(ctx)
+		start := time.Now().UTC()
+		result, err := exec(trackedCtx, req)
+		duration := time.Since(start)
+		s.recordAndReportToolInvocation(trackedCtx, toolName, apiKey, argumentsMap(req.Params.Arguments), start, duration, baseCost, result, err)
 		return result, errors.WithStack(err)
 	}
-
-	return result, nil
 }
 
 // LoggerFromContext retrieves the per-request logger from the MCP context.
@@ -345,164 +302,4 @@ func toolErrorMessage(result *mcp.CallToolResult) string {
 		return fmt.Sprint(result.StructuredContent)
 	}
 	return ""
-}
-
-// handleAskUser runs the ask_user tool through the shared audit wrapper.
-func (s *Server) handleAskUser(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.askUser != nil {
-		exec = s.askUser.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "ask_user", 0, "ask_user tool is not available", exec)
-}
-
-// handleGetUserRequest runs the get_user_request tool through the shared audit wrapper.
-func (s *Server) handleGetUserRequest(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.getUserRequest != nil {
-		exec = s.getUserRequest.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "get_user_request", 0, "get_user_request tool is not available", exec)
-}
-
-// handleExtractKeyInfo runs the extract_key_info tool through the shared audit wrapper.
-func (s *Server) handleExtractKeyInfo(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.extractKeyInfo != nil {
-		exec = s.extractKeyInfo.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "extract_key_info", oneapi.PriceExtractKeyInfo, "extract_key_info tool is not available", exec)
-}
-
-// handleFileStat runs the file_stat tool through the shared audit wrapper.
-func (s *Server) handleFileStat(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileStat != nil {
-		exec = s.fileStat.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_stat", 0, "file_stat tool is not available", exec)
-}
-
-// handleFileRead runs the file_read tool through the shared audit wrapper.
-func (s *Server) handleFileRead(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileRead != nil {
-		exec = s.fileRead.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_read", 0, "file_read tool is not available", exec)
-}
-
-// handleFileWrite runs the file_write tool through the shared audit wrapper.
-func (s *Server) handleFileWrite(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileWrite != nil {
-		exec = s.fileWrite.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_write", 0, "file_write tool is not available", exec)
-}
-
-// handleFileDelete runs the file_delete tool through the shared audit wrapper.
-func (s *Server) handleFileDelete(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileDelete != nil {
-		exec = s.fileDelete.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_delete", 0, "file_delete tool is not available", exec)
-}
-
-// handleFileRename runs the file_rename tool through the shared audit wrapper.
-func (s *Server) handleFileRename(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileRename != nil {
-		exec = s.fileRename.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_rename", 0, "file_rename tool is not available", exec)
-}
-
-// handleFileList runs the file_list tool through the shared audit wrapper.
-func (s *Server) handleFileList(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileList != nil {
-		exec = s.fileList.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_list", 0, "file_list tool is not available", exec)
-}
-
-// handleFileSearch runs the file_search tool through the shared audit wrapper.
-func (s *Server) handleFileSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.fileSearch != nil {
-		exec = s.fileSearch.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "file_search", 0, "file_search tool is not available", exec)
-}
-
-// handleMCPPipe executes the mcp_pipe MCP tool, auditing the invocation via the call logger.
-func (s *Server) handleMCPPipe(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.mcpPipe != nil {
-		exec = s.mcpPipe.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "mcp_pipe", 0, "mcp_pipe tool is not available", exec)
-}
-
-// handleFindTool executes the find_tool MCP tool, auditing the invocation via the call logger.
-func (s *Server) handleFindTool(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.findTool != nil {
-		exec = s.findTool.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "find_tool", oneapi.PriceFindTool, "find_tool tool is not available", exec)
-}
-
-// handleMemoryBeforeTurn executes the memory_before_turn MCP tool and records call logs.
-func (s *Server) handleMemoryBeforeTurn(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.memoryBeforeTurn != nil {
-		exec = s.memoryBeforeTurn.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "memory_before_turn", 0, "memory_before_turn tool is not available", exec)
-}
-
-// handleMemoryAfterTurn executes the memory_after_turn MCP tool and records call logs.
-func (s *Server) handleMemoryAfterTurn(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.memoryAfterTurn != nil {
-		exec = s.memoryAfterTurn.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "memory_after_turn", 0, "memory_after_turn tool is not available", exec)
-}
-
-// handleMemoryRunMaintenance executes memory maintenance and records call logs.
-func (s *Server) handleMemoryRunMaintenance(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.memoryRunMaintenance != nil {
-		exec = s.memoryRunMaintenance.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "memory_run_maintenance", 0, "memory_run_maintenance tool is not available", exec)
-}
-
-// handleMemoryListDirWithAbstract executes memory directory introspection and records call logs.
-func (s *Server) handleMemoryListDirWithAbstract(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var exec toolExecutor
-	if s.memoryListDirWithAbstract != nil {
-		exec = s.memoryListDirWithAbstract.Handle
-	}
-
-	return s.executeToolHandler(ctx, req, "memory_list_dir_with_abstract", 0, "memory_list_dir_with_abstract tool is not available", exec)
 }

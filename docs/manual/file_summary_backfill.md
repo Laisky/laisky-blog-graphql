@@ -2,7 +2,7 @@
 
 `Service.BackfillRAGSummaries` is the bounded operator API for legacy RAG rows. It
 skips files that PageIndex wrote in earlier releases (`skip_rag_index`). PageIndex is
-disabled ([memory plugins §6](mcp_memory_plugins.md#6-pageindex-phase-2)) and nothing
+retired ([memory plugins §6](mcp_memory_plugins.md#6-pageindex-retirement)) and nothing
 rebuilds those files automatically; one gets RAG chunks and a summary when it is next
 written through RAG.
 
