@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Laisky/laisky-blog-graphql/internal/mcp/askuser"
+	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 )
 
 const usageAPIPath = "/api/usage"
@@ -20,8 +20,11 @@ func (h *filesHTTPHandler) handleUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorWithLogger(w, logger, http.StatusServiceUnavailable, "files service unavailable")
 		return
 	}
-	auth, err := askuser.ParseAuthorizationFromContext(ctx, r.Header.Get("Authorization"))
-	if err != nil {
+	// The console middleware is the sole credential reader. Require its verified
+	// identity rather than parsing any request headers again in this handler.
+	verified, _ := mcpauth.FromContext(ctx)
+	auth, ok := AuthFromVerified(verified)
+	if !ok {
 		h.writeErrorWithLogger(w, logger, http.StatusUnauthorized, "authorization required")
 		return
 	}
@@ -37,7 +40,7 @@ func (h *filesHTTPHandler) handleUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := h.service.readUsageSummary(ctx, toFilesAuth(auth), project)
+	result, err := h.service.readUsageSummary(ctx, auth, project)
 	if err != nil {
 		h.writeFileError(ctx, w, logger, err, "read file usage")
 		return
