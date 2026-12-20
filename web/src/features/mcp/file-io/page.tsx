@@ -111,6 +111,7 @@ function FileIOAccountScope({ apiKey }: { apiKey: string }) {
   const [dirty, setDirty] = useState(false);
   const [restoreDefaults, setRestoreDefaults] = useState(true);
   const [openPath, setOpenPath] = useState('');
+  const [usageRevision, setUsageRevision] = useState(0);
   function switchProject(next: string, path = '') {
     if (next === project) return true;
     if (dirty && !window.confirm('Switch projects and discard the open drafts? Copy them first to keep your changes.')) return false;
@@ -123,14 +124,16 @@ function FileIOAccountScope({ apiKey }: { apiKey: string }) {
   return <>
     <Field id="file-io-project" label="Project *"><ProjectPicker id="file-io-project" apiKey={apiKey}
       disabled={!apiKey} value={project} onChange={switchProject} /></Field>
+    {apiKey && <FileUsageSummary key={`usage:${project}`} apiKey={apiKey} project={project} revision={usageRevision} />}
     <FileIOWorkspace key={project} apiKey={apiKey} project={project} openPath={openPath} onOpenProject={switchProject}
-      defaults={restoreDefaults && defaults.project === project ? defaults : {}} onDirtyChange={setDirty} />
+      defaults={restoreDefaults && defaults.project === project ? defaults : {}} onDirtyChange={setDirty}
+      onMutationCommitted={() => setUsageRevision((revision) => revision + 1)} />
   </>;
 }
 
-function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, onDirtyChange }: {
+function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, onDirtyChange, onMutationCommitted }: {
   apiKey: string; project: string; defaults: Partial<FileIOPersistedInputs>; openPath: string;
-  onOpenProject: (project: string, path: string) => boolean; onDirtyChange: (dirty: boolean) => void;
+  onOpenProject: (project: string, path: string) => boolean; onDirtyChange: (dirty: boolean) => void; onMutationCommitted: () => void;
 }) {
   const [currentPath, setCurrentPath] = useState(defaults.currentPath ?? '');
   const [depth, setDepth] = useState(defaults.depth ?? 1);
@@ -198,7 +201,6 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
   // The write-base warning is guidance, not a gate: confirm once per session, then stay out of the way.
   const writeBaseWarned = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [usageRevision, setUsageRevision] = useState(0);
   const unavailable = !apiKey || !project.trim();
   const historyUnavailable = !apiKey || !base || busy || reading || loadingVersions;
   useEffect(() => { onDirtyChange(draft !== loadedContent || writeContent.length > 0); }, [draft, loadedContent, writeContent, onDirtyChange]);
@@ -215,7 +217,8 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
     setBusy(true);
     try {
       await action(current);
-      if (current()) setUsageRevision((revision) => revision + 1);
+      // A successful mutation still changes account totals if its workspace unmounted.
+      onMutationCommitted();
     } catch (err) { if (current()) report(fileIOErrorMessage(err)); }
     finally { mutationGate.current = false; if (current()) setBusy(false); }
   }
@@ -389,7 +392,6 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
   }
 
   return <>
-    {apiKey && <FileUsageSummary apiKey={apiKey} project={project} revision={usageRevision} />}
     <fieldset disabled={!apiKey || busy} className="m-0 min-w-0 space-y-8 border-0 p-0">
       <Card className="border border-border/60 bg-card">
         <CardHeader><CardTitle className="text-xl">Workspace Browser</CardTitle><CardDescription>Browse files. Opening a file loads its content and edit version together.</CardDescription></CardHeader>

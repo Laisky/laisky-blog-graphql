@@ -424,3 +424,32 @@ it('refreshes storage totals after a successful write without a manual reload', 
   click('Save');
   expect(await screen.findAllByText('21 bytes')).toHaveLength(2);
 });
+
+it('refreshes the current project totals when a write finishes after switching projects', async () => {
+  const store = deferred<{ bytes_written: number; version: string }>();
+  const fallback = api.getMockImplementation()!;
+  let committed = false;
+  api.mockImplementation(async (...args) => {
+    if (args[2] === '/projects') return { projects: ['p', 'q'], has_more: false };
+    if (args[2] === '/usage') {
+      return { tenant: { bytes: committed ? 21 : 8, files: 2 }, project: { bytes: 5, files: 1 } };
+    }
+    if (args[1] === 'PUT' && args[2] === '/file') return store.promise;
+    return fallback(...args);
+  });
+  render(<FileIOPage />);
+  await openPreview();
+  input('File content', 'updated');
+  click('Save');
+  await waitFor(() => expect(api).toHaveBeenCalledWith('test-key', 'PUT', '/file', expect.anything()));
+  fireEvent.focus(screen.getByLabelText('Project *'));
+  fireEvent.click(await screen.findByRole('option', { name: 'q' }));
+  expect(await screen.findByRole('region', { name: 'Project: q' })).toHaveTextContent('5 bytes');
+  expect(screen.getByText('8 bytes')).toBeVisible();
+  await act(async () => {
+    committed = true;
+    store.resolve({ bytes_written: 7, version: v2 });
+  });
+  expect(await screen.findByText('21 bytes')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Project: q' })).toHaveTextContent('5 bytes');
+});
