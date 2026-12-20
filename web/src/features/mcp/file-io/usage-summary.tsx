@@ -9,6 +9,21 @@ type StorageUsage = { bytes: number; files: number };
 type Usage = { tenant: StorageUsage; project?: StorageUsage };
 type LoadState = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; usage: Usage };
 const number = new Intl.NumberFormat();
+const decimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const storageUnits = ['bytes', 'KB', 'MB', 'GB', 'TB', 'PB'] as const;
+
+function formatStorageBytes(bytes: number): string {
+  if (bytes < 1_000) return `${number.format(bytes)} bytes`;
+
+  let scale = 1_000;
+  let unit = 1;
+  // Promote values that would otherwise round to 1,000.00 in the smaller unit.
+  while (unit < storageUnits.length - 1 && bytes >= scale * 1_000 - scale / 200) {
+    scale *= 1_000;
+    unit++;
+  }
+  return `${decimal.format(bytes / scale)} ${storageUnits[unit]}`;
+}
 
 function isStorageUsage(value: unknown): value is StorageUsage {
   if (!value || typeof value !== 'object') return false;
@@ -21,7 +36,7 @@ function UsageTotals({ label, usage }: { label: string; usage: StorageUsage }) {
   return <section aria-label={label} className="rounded-md border border-border/60 p-3">
     <h3 className="mb-2 break-words text-sm font-medium">{label}</h3>
     <dl className="grid grid-cols-2 gap-4">
-      <div><dt className="text-xs text-muted-foreground">Storage used</dt><dd className="font-medium tabular-nums">{number.format(usage.bytes)} bytes</dd></div>
+      <div><dt className="text-xs text-muted-foreground">Storage used</dt><dd className="font-medium tabular-nums" title={`${number.format(usage.bytes)} bytes`}>{formatStorageBytes(usage.bytes)}</dd></div>
       <div><dt className="text-xs text-muted-foreground">Files</dt><dd className="font-medium tabular-nums">{number.format(usage.files)}</dd></div>
     </dl>
   </section>;
