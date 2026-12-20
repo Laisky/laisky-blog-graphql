@@ -405,6 +405,34 @@ describe('FileIO preview layout', () => {
   });
 });
 
+it.each([
+  [0, '0 bytes', '0 bytes'],
+  [999, '999 bytes', '999 bytes'],
+  [1_000, '1.00 KB', '1,000 bytes'],
+  [12_345, '12.35 KB', '12,345 bytes'],
+  [999_994, '999.99 KB', '999,994 bytes'],
+  [999_995, '1.00 MB', '999,995 bytes'],
+  [12_345_678, '12.35 MB', '12,345,678 bytes'],
+  [1_500_000_000, '1.50 GB', '1,500,000,000 bytes'],
+  [1_000_000_000_000, '1.00 TB', '1,000,000,000,000 bytes'],
+  [Number.MAX_SAFE_INTEGER, '9.01 PB', '9,007,199,254,740,991 bytes'],
+])('shows %i bytes in readable units and preserves the exact total', async (bytes, display, exact) => {
+  const fallback = api.getMockImplementation()!;
+  api.mockImplementation(async (...args) => {
+    if (args[2] === '/usage') return { tenant: { bytes, files: 10 }, project: { bytes, files: 2 } };
+    return fallback(...args);
+  });
+
+  render(<FileIOPage />);
+
+  const totals = await screen.findAllByText(display, { exact: true });
+  expect(totals).toHaveLength(2);
+  expect(totals[0]).toHaveAttribute('title', exact);
+  expect(totals[1]).toHaveAttribute('title', exact);
+  expect(screen.getByRole('region', { name: 'Current API key · All projects' })).toHaveTextContent('Files10');
+  expect(screen.getByRole('region', { name: 'Project: p' })).toHaveTextContent('Files2');
+});
+
 it('refreshes storage totals after a successful write without a manual reload', async () => {
   const fallback = api.getMockImplementation()!;
   let saved = false;

@@ -93,7 +93,7 @@ describe('FileIO storage usage', () => {
     });
     render(<FileIOPage />);
     await act(async () => {});
-    expect(screen.getByText('12,345 bytes')).toBeVisible();
+    expect(screen.getByText('12.35 KB')).toBeVisible();
     expect(screen.getByText('Select a project to see its usage.')).toBeVisible();
     fireEvent.focus(field('Project *')); await tick();
     fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
