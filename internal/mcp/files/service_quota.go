@@ -14,10 +14,11 @@ type tenantUsage struct {
 	files int64
 }
 
+const liveTenantFiles = ` FROM mcp_files WHERE apikey_hash = ? AND deleted = FALSE AND system_owner = ?`
+
 func (s *Service) readTenantUsage(ctx context.Context, q sqlQueryer, tenant, owner string) (tenantUsage, error) {
 	var usage tenantUsage
-	err := q.QueryRowContext(ctx, rebindSQL(`SELECT COALESCE(SUM(size), 0), COUNT(*)
-		FROM mcp_files WHERE apikey_hash = ? AND deleted = FALSE AND system_owner = ?`, s.isPostgres),
+	err := q.QueryRowContext(ctx, rebindSQL(`SELECT COALESCE(SUM(size), 0), COUNT(*)`+liveTenantFiles, s.isPostgres),
 		tenant, owner).Scan(&usage.bytes, &usage.files)
 	return usage, errors.Wrap(err, "read live FileIO tenant usage")
 }

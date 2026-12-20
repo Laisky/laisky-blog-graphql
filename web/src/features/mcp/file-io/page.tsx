@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 
 import { callFileAPI, callFileTool } from './client';
 import { FileIOIntroduction } from './introduction';
+import { FileUsageSummary } from './usage-summary';
 import { PreviewScrollRegion } from './preview-scroll-region';
 import { ProjectPicker } from './project-picker';
 import { useFileIOInputDefaults, usePersistFileIOInputs, type FileIOPersistedInputs } from './use-file-io-input-storage';
@@ -197,6 +198,7 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
   // The write-base warning is guidance, not a gate: confirm once per session, then stay out of the way.
   const writeBaseWarned = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [usageRevision, setUsageRevision] = useState(0);
   const unavailable = !apiKey || !project.trim();
   const historyUnavailable = !apiKey || !base || busy || reading || loadingVersions;
   useEffect(() => { onDirtyChange(draft !== loadedContent || writeContent.length > 0); }, [draft, loadedContent, writeContent, onDirtyChange]);
@@ -211,7 +213,10 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
     mutationGate.current = true;
     const current = mutationLane.begin();
     setBusy(true);
-    try { await action(current); } catch (err) { if (current()) report(fileIOErrorMessage(err)); }
+    try {
+      await action(current);
+      if (current()) setUsageRevision((revision) => revision + 1);
+    } catch (err) { if (current()) report(fileIOErrorMessage(err)); }
     finally { mutationGate.current = false; if (current()) setBusy(false); }
   }
   async function loadList() {
@@ -384,6 +389,7 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
   }
 
   return <>
+    {apiKey && <FileUsageSummary apiKey={apiKey} project={project} revision={usageRevision} />}
     <fieldset disabled={!apiKey || busy} className="m-0 min-w-0 space-y-8 border-0 p-0">
       <Card className="border border-border/60 bg-card">
         <CardHeader><CardTitle className="text-xl">Workspace Browser</CardTitle><CardDescription>Browse files. Opening a file loads its content and edit version together.</CardDescription></CardHeader>

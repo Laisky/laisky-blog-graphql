@@ -59,6 +59,7 @@ beforeEach(() => {
     throw new Error(`Unexpected tool ${name}`);
   });
   api.mockImplementation(async (_key, method, path) => {
+    if (method === 'GET' && path === '/usage') return { tenant: { bytes: 8, files: 2 }, project: { bytes: 8, files: 2 } };
     if (method === 'GET' && path === '/projects') return { projects: ['p'], has_more: false };
     if (method === 'GET' && path === '/versions') return { versions: [{ id: '7', size: 3, created_at: '2026-01-01' }] };
     if (method === 'GET') return { ...read('old'), size: 3, created_at: '2026-01-01' };
@@ -402,4 +403,24 @@ describe('FileIO preview layout', () => {
     expect(editor().hasAttribute('rows')).toBe(false);
     expect(editor().className.split(/\s+/)).toEqual(expect.arrayContaining(['grow', 'shrink-0', '[field-sizing:content]']));
   });
+});
+
+it('refreshes storage totals after a successful write without a manual reload', async () => {
+  const fallback = api.getMockImplementation()!;
+  let saved = false;
+  api.mockImplementation(async (...args) => {
+    if (args[2] === '/usage') {
+      const usage = { bytes: saved ? 21 : 8, files: 2 };
+      return { tenant: usage, project: usage };
+    }
+    const result = await fallback(...args);
+    if (args[1] === 'PUT' && args[2] === '/file') saved = true;
+    return result;
+  });
+  render(<FileIOPage />);
+  expect(await screen.findAllByText('8 bytes')).toHaveLength(2);
+  await openPreview();
+  input('File content', 'updated');
+  click('Save');
+  expect(await screen.findAllByText('21 bytes')).toHaveLength(2);
 });
