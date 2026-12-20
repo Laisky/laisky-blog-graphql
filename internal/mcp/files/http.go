@@ -51,6 +51,8 @@ const (
 // ServeHTTP routes requests for the file_io management endpoints.
 func (h *filesHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == usageAPIPath && r.Method == http.MethodGet:
+		h.handleUsage(w, r)
 	case r.URL.Path == projectsAPIPath && r.Method == http.MethodGet:
 		h.handleListProjects(w, r)
 	case r.URL.Path == versionsAPIPath && r.Method == http.MethodGet:

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 
 import { callFileAPI, callFileTool } from './client';
 import { FileIOIntroduction } from './introduction';
+import { FileUsageSummary } from './usage-summary';
 import { PreviewScrollRegion } from './preview-scroll-region';
 import { ProjectPicker } from './project-picker';
 import { useFileIOInputDefaults, usePersistFileIOInputs, type FileIOPersistedInputs } from './use-file-io-input-storage';
@@ -110,6 +111,7 @@ function FileIOAccountScope({ apiKey }: { apiKey: string }) {
   const [dirty, setDirty] = useState(false);
   const [restoreDefaults, setRestoreDefaults] = useState(true);
   const [openPath, setOpenPath] = useState('');
+  const [usageRevision, setUsageRevision] = useState(0);
   function switchProject(next: string, path = '') {
     if (next === project) return true;
     if (dirty && !window.confirm('Switch projects and discard the open drafts? Copy them first to keep your changes.')) return false;
@@ -122,14 +124,16 @@ function FileIOAccountScope({ apiKey }: { apiKey: string }) {
   return <>
     <Field id="file-io-project" label="Project *"><ProjectPicker id="file-io-project" apiKey={apiKey}
       disabled={!apiKey} value={project} onChange={switchProject} /></Field>
+    {apiKey && <FileUsageSummary key={`usage:${project}`} apiKey={apiKey} project={project} revision={usageRevision} />}
     <FileIOWorkspace key={project} apiKey={apiKey} project={project} openPath={openPath} onOpenProject={switchProject}
-      defaults={restoreDefaults && defaults.project === project ? defaults : {}} onDirtyChange={setDirty} />
+      defaults={restoreDefaults && defaults.project === project ? defaults : {}} onDirtyChange={setDirty}
+      onMutationCommitted={() => setUsageRevision((revision) => revision + 1)} />
   </>;
 }
 
-function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, onDirtyChange }: {
+function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, onDirtyChange, onMutationCommitted }: {
   apiKey: string; project: string; defaults: Partial<FileIOPersistedInputs>; openPath: string;
-  onOpenProject: (project: string, path: string) => boolean; onDirtyChange: (dirty: boolean) => void;
+  onOpenProject: (project: string, path: string) => boolean; onDirtyChange: (dirty: boolean) => void; onMutationCommitted: () => void;
 }) {
   const [currentPath, setCurrentPath] = useState(defaults.currentPath ?? '');
   const [depth, setDepth] = useState(defaults.depth ?? 1);
@@ -211,7 +215,11 @@ function FileIOWorkspace({ apiKey, project, defaults, openPath, onOpenProject, o
     mutationGate.current = true;
     const current = mutationLane.begin();
     setBusy(true);
-    try { await action(current); } catch (err) { if (current()) report(fileIOErrorMessage(err)); }
+    try {
+      await action(current);
+      // A successful mutation still changes account totals if its workspace unmounted.
+      onMutationCommitted();
+    } catch (err) { if (current()) report(fileIOErrorMessage(err)); }
     finally { mutationGate.current = false; if (current()) setBusy(false); }
   }
   async function loadList() {

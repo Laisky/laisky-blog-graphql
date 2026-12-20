@@ -81,3 +81,21 @@ The manually dispatched `fileio-project-picker` workflow runs these checks witho
 paid-provider calls or production secrets. Test source is not evidence that tests
 passed: consult the exact PR head's check results and PR validation notes.
 The [fast-CI policy](fast_ci.md) governs automatic checks and deliberate database acceptance.
+
+## Storage usage
+
+The File IO console shows live bytes and file counts for the current API key
+and, when selected, the current project. Counts cover the entire project,
+regardless of the browser's path, depth, or list limit. Empty files count as
+files; synthetic folders, deleted files, historical versions, and internal
+storage do not. An inherited `@DEFAULT` file is charged to `@DEFAULT`, not
+to each project that can see it.
+
+The panel refreshes after successful console writes, restores, moves, and
+deletes. Use **Refresh usage** to account for changes made by another client.
+A failed usage request does not prevent browsing or editing.
+
+`GET /tools/file_io/api/usage` uses the same credentials as the file browser.
+Without `project` it returns `tenant`; with one project ID it also returns
+`project`. Each total is an object with integer `bytes` and `files` fields.
+An empty project has zeroes. The response is private and is not cacheable.

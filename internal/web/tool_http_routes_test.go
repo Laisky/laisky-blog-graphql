@@ -25,6 +25,7 @@ func TestDedicatedHTTPDoesNotRequireMCP(t *testing.T) {
 			require.NotPanics(t, func() { registerToolHTTPRoutes(router, prefix, resolver, nil, nil) })
 			for _, base := range toolHTTPBases(prefix, "file_io") {
 				for _, operation := range []struct{ method, path string }{
+					{http.MethodGet, "/api/usage?project=p"},
 					{http.MethodGet, "/api/versions?project=p&path=/a.txt"},
 					{http.MethodGet, "/api/versions/1/content?project=p&path=/a.txt"},
 					{http.MethodPut, "/api/file"},

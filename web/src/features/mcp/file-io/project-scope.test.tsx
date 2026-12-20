@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,7 @@ beforeEach(() => {
   Object.assign(auth, { apiKey: 'key-a', isToolConsoleLocked: false, sessionId: 1 });
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   api.mockImplementation(async (key, _method, path) => {
+    if (path === '/usage') return { tenant: { bytes: 0, files: 0 } };
     if (path === '/projects') return { projects: key === 'key-a' ? ['a-private', 'shared'] : ['b-private', 'shared'], has_more: false };
     throw new Error(`Unexpected path ${path}`);
   });
@@ -57,9 +59,11 @@ describe('FileIO page project and credential boundaries', () => {
   });
   it('aborts and ignores previous-session suggestions even when the same key reconnects', async () => {
     let resolve!: (value: unknown) => void;
-    api.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const fallback = api.getMockImplementation()!;
+    api.mockImplementation((...args) => args[2] === '/projects'
+      ? new Promise((done) => { resolve = done; }) : fallback(...args));
     const view = render(<FileIOPage />); fireEvent.focus(field('Project *')); await tick();
-    const signal = api.mock.calls[0][3]?.signal;
+    const signal = api.mock.calls.find((call) => call[2] === '/projects')?.[3]?.signal;
     auth.sessionId += 1; view.rerender(<FileIOPage />);
     expect(signal?.aborted).toBe(true);
     await act(async () => resolve({ projects: ['previous-session'], has_more: false }));
@@ -77,5 +81,63 @@ describe('FileIO page project and credential boundaries', () => {
     set('Project *', 'shared');
     expect(field('Write Content (UTF-8)').value).toBe('');
     expect(callFileTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('FileIO storage usage', () => {
+  it('shows storage and counts for the key, then the selected project', async () => {
+    api.mockImplementation(async (_key, _method, path, opts) => {
+      if (path === '/projects') return { projects: ['alpha'], has_more: false };
+      return { tenant: { bytes: 12345, files: 12 }, ...(opts?.query?.project
+        ? { project: { bytes: 0, files: 1 } } : {}) };
+    });
+    render(<FileIOPage />);
+    await act(async () => {});
+    expect(screen.getByText('12,345 bytes')).toBeVisible();
+    expect(screen.getByText('Select a project to see its usage.')).toBeVisible();
+    fireEvent.focus(field('Project *')); await tick();
+    fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
+    await act(async () => {});
+    const project = screen.getByRole('region', { name: 'Project: alpha' });
+    expect(project).toHaveTextContent('0 bytes');
+    expect(project).toHaveTextContent('Files1');
+    expect(api).toHaveBeenCalledWith('key-a', 'GET', '/usage', { query: { project: 'alpha' }, signal: expect.any(AbortSignal) });
+  });
+
+  it('does not show a stale API-key response after credential change or lock', async () => {
+    let resolveOld!: (value: unknown) => void;
+    api.mockImplementation(async (key, _method, path) => {
+      if (path !== '/usage') return { projects: [], has_more: false };
+      if (key === 'key-a') return new Promise((resolve) => { resolveOld = resolve; });
+      return { tenant: { bytes: 11, files: 1 } };
+    });
+    const view = render(<FileIOPage />);
+    const first = api.mock.calls.find((call) => call[2] === '/usage')?.[3]?.signal;
+    auth.apiKey = 'key-b'; auth.sessionId += 1; view.rerender(<FileIOPage />);
+    expect(first?.aborted).toBe(true);
+    await act(async () => resolveOld({ tenant: { bytes: 999, files: 99 } }));
+    expect(screen.getByText('11 bytes')).toBeVisible();
+    expect(screen.queryByText('999 bytes')).toBeNull();
+    auth.isToolConsoleLocked = true; view.rerender(<FileIOPage />);
+    expect(screen.queryByText('11 bytes')).toBeNull();
+    expect(screen.queryByText('Storage usage')).toBeNull();
+  });
+
+  it('keeps browsing available if totals fail and lets the user retry', async () => {
+    let available = false;
+    api.mockImplementation(async (_key, _method, path) => {
+      if (path !== '/usage') return { projects: [], has_more: false };
+      if (!available) throw new Error('backend unavailable');
+      return { tenant: { bytes: 21, files: 2 }, project: { bytes: 21, files: 2 } };
+    });
+    window.localStorage.setItem(fileIOInputStorageKey('key-a')!, JSON.stringify({ project: 'alpha' }));
+    render(<FileIOPage />);
+    await act(async () => {});
+    expect(screen.getByText(/Storage usage is unavailable/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Refresh list' })).toBeEnabled();
+    available = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh usage' }));
+    await act(async () => {});
+    expect(screen.getAllByText('21 bytes')).toHaveLength(2);
   });
 });
