@@ -11,9 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Laisky/zap/zapcore"
 	"os"
 	"testing"
+
+	"github.com/Laisky/zap/zapcore"
 
 	"github.com/stretchr/testify/require"
 )
