@@ -28,6 +28,13 @@ if pathlib.Path(sys.argv[0]).name == "docker-compose":
     print("services.derper.volumes contains unsupported option: 'create_host_path'", file=sys.stderr)
     sys.exit(0 if scenario == "success" else 17)
 state = root / "restored"
+if pathlib.Path(sys.argv[0]).name == "vps-compose":
+    assert args and args[0] == "b1", args
+    if scenario == "wrapper_failure" and args[1:] == ["config", "--quiet"]:
+        sys.exit(47)
+    args = ["compose", "-f", "b1-docker-compose.yml"] + args[1:]
+elif pathlib.Path(sys.argv[0]).name == "docker" and args[:1] == ["compose"] and args[1:2] != ["version"]:
+    sys.exit(43)
 if args[:2] == ["compose", "version"]:
     sys.exit(127 if scenario == "missing_v2" else 0)
 if "config" in args:
@@ -285,6 +292,10 @@ class DeploymentContract(unittest.TestCase):
                 path = root / executable
                 path.write_text(MOCK)
                 path.chmod(0o755)
+            wrapper = root / "scripts" / "vps-compose"
+            wrapper.parent.mkdir()
+            wrapper.write_text(MOCK)
+            wrapper.chmod(0o755)
             (root / "sitecustomize.py").write_text(HTTP_FIXTURE)
             result = subprocess.run(
                 ["bash", "-c", deployment_payload(root, run_attempt, workflow)],
@@ -390,12 +401,31 @@ class DeploymentContract(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum(call[0] == "http" for call in calls), 2)
 
+    def test_uses_host_wrapper_when_raw_compose_lacks_credentials(self):
+        """The migrated B1 model fails raw Compose before even selecting a service."""
+        result, calls = self.run_deploy("wrapper_required")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["vps-compose", "b1", "config", "--quiet"], calls)
+
+    def test_wrapper_failure_stops_before_image_or_container_changes(self):
+        result, calls = self.run_deploy("wrapper_failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_no_up(calls)
+        self.assertFalse(any("pull" in c or "tag" in c for c in calls))
+
     def test_success(self):
         result, calls = self.run_deploy("success")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any("up" in call for call in calls))
         self.assertFalse(any(call[0] == "docker-compose" for call in calls), calls)
         self.assertTrue(any("--wait" in call for call in calls), calls)
+        self.assertIn(["vps-compose", "b1", "config", "--quiet"], calls)
+        for call in calls:
+            if call[:2] == ["docker", "compose"]:
+                self.assertEqual(call, ["docker", "compose", "version"])
+            if call[0] == "vps-compose":
+                self.assertEqual(call[1], "b1")
+                self.assertNotIn("-f", call)
 
     def test_recreation_is_scoped_and_never_pulls_again(self):
         for scenario in ("success", "up_failure"):
@@ -403,6 +433,7 @@ class DeploymentContract(unittest.TestCase):
                 result, calls = self.run_deploy(scenario)
                 for call in calls:
                     if "up" in call:
+                        self.assertEqual(call[:3], ["vps-compose", "b1", "up"])
                         self.assertEqual(call[-1], "graphql")
                         self.assertIn("--no-deps", call)
                         self.assertIn("--force-recreate", call)
