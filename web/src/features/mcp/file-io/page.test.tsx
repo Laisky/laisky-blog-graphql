@@ -481,3 +481,31 @@ it('refreshes the current project totals when a write finishes after switching p
   expect(await screen.findByText('21 bytes')).toBeVisible();
   expect(screen.getByRole('region', { name: 'Project: q' })).toHaveTextContent('5 bytes');
 });
+
+it('shows the last modified time and readable size beside each file name', async () => {
+  const fallback = tool.getMockImplementation()!;
+  const listed = [
+    { name: 'docs', path: '/docs', type: 'DIRECTORY', size: 0, created_at: '0001-01-01T00:00:00Z', updated_at: '2026-06-15T12:00:00Z' },
+    { name: 'big.bin', path: '/big.bin', type: 'FILE', size: 12_345_678, created_at: '2026-01-01T12:00:00Z', updated_at: '2026-03-15T12:00:00Z' },
+    { name: 'note.md', path: '/note.md', type: 'FILE', size: 1_536, created_at: '', updated_at: '' },
+  ];
+  tool.mockImplementation(async (...args) => args[1] === 'file_list' ? { entries: listed, has_more: false } : fallback(...args));
+  render(<FileIOPage />);
+  click('Refresh list');
+
+  // The name alone stays the accessible name; the metadata is its description.
+  const big = await screen.findByRole('button', { name: 'big.bin' });
+  expect(big).toHaveAccessibleDescription(/2026.*12[.,]35 MB$/);
+  expect(big.querySelector('time')).toHaveAttribute('datetime', '2026-03-15T12:00:00Z');
+  expect(within(big).getByText(/12[.,]35 MB/).parentElement).toHaveClass('text-muted-foreground');
+
+  // A file without a usable time still shows its size.
+  const note = screen.getByRole('button', { name: 'note.md' });
+  expect(note.querySelector('time')).toBeNull();
+  expect(note).toHaveAccessibleDescription(/^1[.,]54 KB$/);
+
+  // A folder is synthesized: it has a newest-file time but no size of its own.
+  const docs = screen.getByRole('button', { name: 'docs' });
+  expect(docs.querySelector('time')).toHaveAttribute('datetime', '2026-06-15T12:00:00Z');
+  expect(docs).not.toHaveTextContent(/bytes|KB/);
+});
