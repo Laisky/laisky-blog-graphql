@@ -8,11 +8,16 @@ import (
 
 	"github.com/Laisky/laisky-blog-graphql/library/log"
 
+	"github.com/Laisky/errors/v2"
+
 	gconfig "github.com/Laisky/go-config/v2"
 	"github.com/Laisky/zap"
 )
 
 const (
+	// EnvPrefix is the application-specific configuration environment prefix.
+	EnvPrefix = "LAISKY_BLOG_GRAPHQL"
+
 	testConfigEnvKey      = "LAISKY_BLOG_TEST_CONFIG"
 	testConfigDefaultPath = "../../docs/example/config/settings.yml"
 )
@@ -28,6 +33,25 @@ func LoadFromFile(cfgPath string) {
 
 	log.Logger.Info("load configuration",
 		zap.String("config", cfgPath))
+}
+
+// LoadStartup loads the selected file with environment overrides. An explicit
+// empty path selects environment-only configuration. Existing non-empty paths
+// remain mandatory, and cfg_dir retains the file's directory (or "." without a file).
+func LoadStartup(cfgPath string) error {
+	gconfig.Shared.Set("cfg_dir", filepath.Dir(cfgPath))
+	if cfgPath == "" {
+		if err := gconfig.LoadFromEnv(gconfig.Shared, EnvPrefix); err != nil {
+			return errors.Wrap(err, "load environment configuration")
+		}
+		log.Logger.Info("load environment configuration", zap.String("prefix", EnvPrefix))
+		return nil
+	}
+	if err := gconfig.Shared.LoadFromFile(cfgPath, gconfig.WithEnvPrefix(EnvPrefix)); err != nil {
+		return errors.Wrap(err, "load configuration file and environment")
+	}
+	log.Logger.Info("load configuration", zap.String("config", cfgPath))
+	return nil
 }
 
 // LoadTest loads configuration for tests from an overrideable path.

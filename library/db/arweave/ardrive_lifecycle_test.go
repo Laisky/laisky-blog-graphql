@@ -322,7 +322,10 @@ func TestArdriveUploadBoundsCommittedRetries(t *testing.T) {
 	gw := newFakeGateway(t)
 	gw.failEvery(routeChunk, gatewayFault{status: http.StatusBadRequest, body: `{"error":"data_root_not_found"}`})
 	a := newTestArdrive(t, walletPath, gw.url)
-	setCommitTimeout(a, 300*time.Millisecond)
+	// Give the local race-instrumented gateway scheduler room to complete
+	// more than the observed retry cap. Production deadlines are unchanged.
+	a.gateway.maxAttempts = 2
+	setCommitTimeout(a, 2*time.Second)
 
 	started := time.Now()
 	r := awaitUpload(t, startUpload(context.Background(), a, randomPayload(t, 300<<10)))

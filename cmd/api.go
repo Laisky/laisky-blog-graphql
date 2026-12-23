@@ -40,7 +40,6 @@ import (
 	telegramDao "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dao"
 	telegramModel "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/model"
 	telegramSvc "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
-	"github.com/Laisky/laisky-blog-graphql/library/db/arweave"
 	mongodb "github.com/Laisky/laisky-blog-graphql/library/db/mongo"
 	rlibs "github.com/Laisky/laisky-blog-graphql/library/db/redis"
 	"github.com/Laisky/laisky-blog-graphql/library/log"
@@ -85,10 +84,10 @@ func runAPI(ctx context.Context) error {
 			zap.Int64("gomemlimit_bytes", limit))
 	}
 
-	arweaveClient := arweave.NewArdrive(
-		gconfig.S.GetString("settings.arweave.wallet_file"),
-		gconfig.S.GetString("settings.arweave.folder_id"),
-	)
+	arweaveClient, err := configuredArdrive(gconfig.S.Get, gconfig.S.GetString)
+	if err != nil {
+		return errors.Wrap(err, "configure Arweave wallet")
+	}
 	minioCli, err := minio.New(
 		gconfig.S.GetString("settings.arweave.s3.endpoint"),
 		&minio.Options{
