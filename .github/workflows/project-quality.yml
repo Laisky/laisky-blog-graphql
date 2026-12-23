@@ -139,3 +139,6 @@ jobs:
       - name: Production build
         if: ${{ !cancelled() }}
         run: pnpm build
+      - name: Initial-load recovery (real production bundle)
+        if: ${{ success() }}
+        run: node scripts/bootstrap-recovery.browser.mjs
