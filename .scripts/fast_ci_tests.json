@@ -86,6 +86,17 @@
   {
     "package": "./cmd",
     "tests": [
+      "TestStartupArweaveWalletJSONDoesNotFallback",
+      "TestStartupArweaveMissingFileRemainsCompatible",
+      "TestStartupArweaveFileRemainsCompatible",
+      "TestStartupConfigurationFileEnvAndExplicitFlag",
+      "TestStartupConfigurationEnvironmentOnly",
+      "TestStartupConfigurationEnvDebugPreservesFlagBehavior",
+      "TestStartupConfigurationFileStillRequired",
+      "TestStartupConfigurationMalformedEnvironmentRefused",
+      "TestStartupConfigurationStructuredDeploymentValues",
+      "TestStartupConfigurationInvalidValueRedacted",
+      "TestStartupConfigurationLegacyFileDebugFlag",
       "TestStartupAlertDiagnosticScope",
       "TestStartupAlertCorePreservesSmallBoundContext",
       "TestStartupAlertCorePreservesLargeChosenInput",
