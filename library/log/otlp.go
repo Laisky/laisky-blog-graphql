@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -32,9 +33,12 @@ const (
 // otlpConfig contains explicit deployment inputs and private test-only bounds.
 type otlpConfig struct {
 	endpoint, tokenFile, caFile, host, environment string
-	allowLoopbackHTTP                              bool
-	queueSize, batchSize                           int
-	interval, timeout                              time.Duration
+	allowLoopbackHTTP, allowPrivateHTTP            bool
+	// Optional isolated test resolver and dialer; production uses the default resolver and dialer.
+	privateLookupIP      func(context.Context, string, string) ([]netip.Addr, error)
+	privateDial          func(context.Context, string, string) (net.Conn, error)
+	queueSize, batchSize int
+	interval, timeout    time.Duration
 }
 
 // otlpRuntime owns one private SDK and serializes shutdown with callback admission.
@@ -96,8 +100,13 @@ func ConfigureOTLP(ctx context.Context) (func(context.Context) error, error) {
 	if endpoint == "" {
 		return func(context.Context) error { return nil }, nil
 	}
+	privateHTTP := os.Getenv("APP_LOG_OTLP_ALLOW_PRIVATE_HTTP")
+	if privateHTTP != "" && privateHTTP != "false" && privateHTTP != "true" {
+		return nil, errors.New("invalid application OTLP private HTTP opt-in")
+	}
 	config := otlpConfig{
-		endpoint: endpoint, tokenFile: os.Getenv("APP_LOG_OTLP_TOKEN_FILE"), caFile: os.Getenv("APP_LOG_OTLP_CA_FILE"),
+		allowPrivateHTTP: privateHTTP == "true",
+		endpoint:         endpoint, tokenFile: os.Getenv("APP_LOG_OTLP_TOKEN_FILE"), caFile: os.Getenv("APP_LOG_OTLP_CA_FILE"),
 		host: os.Getenv("APP_LOG_OTLP_HOST"), environment: os.Getenv("APP_LOG_OTLP_ENV"),
 	}
 	runtime, err := newOTLPRuntime(ctx, config)
@@ -122,7 +131,8 @@ func newOTLPRuntime(ctx context.Context, config otlpConfig) (*otlpRuntime, error
 		return nil, errors.New("application OTLP endpoint must use /v1/logs")
 	}
 	loopback := net.ParseIP(endpoint.Hostname())
-	insecure := endpoint.Scheme == "http" && config.allowLoopbackHTTP && loopback != nil && loopback.IsLoopback()
+	privateHTTP := endpoint.Scheme == "http" && config.allowPrivateHTTP && endpoint.Host == "observability-edge:4319"
+	insecure := privateHTTP || (endpoint.Scheme == "http" && config.allowLoopbackHTTP && loopback != nil && loopback.IsLoopback())
 	if endpoint.Scheme != "https" && !insecure {
 		return nil, errors.New("application OTLP requires HTTPS")
 	}
@@ -166,6 +176,17 @@ func newOTLPRuntime(ctx context.Context, config otlpConfig) (*otlpRuntime, error
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	if privateHTTP {
+		lookup := config.privateLookupIP
+		if lookup == nil {
+			lookup = net.DefaultResolver.LookupNetIP
+		}
+		dial := config.privateDial
+		if dial == nil {
+			dial = transport.DialContext
+		}
+		transport.DialContext = privateOTLPDialContext(lookup, dial)
+	}
 	transport.TLSClientConfig = tlsConfig
 	client := &http.Client{
 		Transport: transport, Timeout: config.timeout,
@@ -197,6 +218,28 @@ func newOTLPRuntime(ctx context.Context, config otlpConfig) (*otlpRuntime, error
 		sdklog.WithAttributeCountLimit(-1), sdklog.WithAttributeValueLengthLimit(-1))
 	runtime.logger = runtime.provider.Logger("github.com/Laisky/laisky-blog-graphql/library/log")
 	return runtime, nil
+}
+
+// privateOTLPDialContext permits only the exact same-host collector alias and a single
+// private IPv4 resolution. Dialing the validated literal avoids a second DNS lookup.
+func privateOTLPDialContext(
+	lookup func(context.Context, string, string) ([]netip.Addr, error),
+	dial func(context.Context, string, string) (net.Conn, error),
+) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" || address != "observability-edge:4319" {
+			return nil, errors.New("application OTLP private HTTP destination rejected")
+		}
+		ips, err := lookup(ctx, "ip", "observability-edge")
+		if err != nil || len(ips) != 1 || !ips[0].Is4() || !ips[0].IsPrivate() {
+			return nil, errors.New("application OTLP private HTTP address rejected")
+		}
+		conn, err := dial(ctx, "tcp4", net.JoinHostPort(ips[0].String(), "4319"))
+		if err != nil {
+			return nil, errors.Wrap(err, "dial application OTLP private HTTP endpoint")
+		}
+		return conn, nil
+	}
 }
 
 // validResourceLabel requires an explicitly chosen value representable by OTLP strings.

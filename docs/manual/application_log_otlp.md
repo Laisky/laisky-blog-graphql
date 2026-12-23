@@ -10,6 +10,7 @@ Set these only in the deployment's private configuration, never in Git:
 | Variable | Meaning |
 | --- | --- |
 | APP_LOG_OTLP_ENDPOINT | HTTPS collector URL, optionally ending in /v1/logs; absent disables export |
+| APP_LOG_OTLP_ALLOW_PRIVATE_HTTP | Explicit true permits only the same-host Docker collector alias http://observability-edge:4319; default false |
 | APP_LOG_OTLP_TOKEN_FILE | Read-only file containing the existing bearer token; maximum 4096 bytes |
 | APP_LOG_OTLP_CA_FILE | Read-only PEM CA file; maximum 1 MiB |
 | APP_LOG_OTLP_HOST | Fixed operational host label, for example b1 |
@@ -18,8 +19,8 @@ Set these only in the deployment's private configuration, never in Git:
 The resource always identifies service.name=graphql and service.namespace=laisky.
 Host/environment values must be explicitly nonempty valid UTF-8 and otherwise
 retain the operator-selected value, including Unicode, spaces and long labels. The exporter rejects endpoint user information, queries, fragments,
-non-log paths, plaintext HTTP in production and HTTP redirects. It verifies TLS
-against the configured CA without skipping hostname verification. It does not
+non-log paths, other plaintext HTTP destinations and HTTP redirects. The opt-in private HTTP path requires exactly one RFC1918 IPv4 resolution on each new connection and dials that literal directly; it must only be used on an isolated same-host network, with bearer-token authentication, not exposed through a host port. The default HTTPS path verifies TLS
+against the configured CA without skipping hostname verification. A CA file is not required for the explicitly enabled private HTTP path. It does not
 use a proxy. Standard OTEL exporter settings do not override
 the private provider's explicit transport configuration. No global OTel provider is changed.
 The SDK merges application-chosen OTEL_RESOURCE_ATTRIBUTES into the resource.
