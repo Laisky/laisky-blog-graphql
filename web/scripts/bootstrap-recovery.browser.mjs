@@ -42,7 +42,13 @@ try {
     await page.goto(origin + '/?fixture=retained#preserved');
     if (mode === 'transient') {
       try {
-        await page.waitForFunction(() => !document.getElementById('agent-readable-summary'), {}, { timeout: 10_000 });
+        const appRoot = page.locator('#root');
+        await appRoot.getByRole('heading', { name: 'Available Tools', exact: true }).waitFor({ timeout: 10_000 });
+        await appRoot.getByRole('link', { name: 'Open Inspector', exact: true }).waitFor({ timeout: 10_000 });
+        assert.equal(await page.locator('#agent-readable-summary').count(), 0, 'static fallback gives way to the working console');
+        assert.equal(await appRoot.getByRole('button', { name: 'Reload page' }).count(), 0);
+        assert.equal(await appRoot.getByRole('heading', { name: 'Page not found', exact: true }).count(), 0);
+        assert.equal(await appRoot.getByRole('heading', { name: 'This page could not be loaded', exact: true }).count(), 0);
       } catch (error) {
         assert.ok(failures > 0, 'actual bootstrap CSS failure was injected');
         console.error('bootstrap failed to recover: documents=%d, CSS failures=%d', documents, failures);
