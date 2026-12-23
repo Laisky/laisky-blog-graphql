@@ -1,5 +1,5 @@
 import { ArrowRightLeft, ChevronDown, ChevronRight, FileText, Folder, FolderOpen, History, RefreshCw, Save, Search, Trash2, UploadCloud } from 'lucide-react';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { useApiKey } from '@/lib/api-key-context';
 import { cn } from '@/lib/utils';
 
 import { callFileAPI, callFileTool } from './client';
+import { formatExactBytes, formatListTimestamp, formatStorageBytes, formatTimestamp } from './format';
 import { FileIOIntroduction } from './introduction';
 import { FileUsageSummary } from './usage-summary';
 import { PreviewScrollRegion } from './preview-scroll-region';
@@ -30,12 +31,7 @@ type FileSearchChunk = { file_path: string; file_seek_start_bytes: number; file_
 type DirCache = Record<string, { entries: FileEntry[]; hasMore: boolean }>;
 const inputLabelClass = 'text-xs font-medium uppercase tracking-wide text-muted-foreground';
 const selectClass = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs disabled:opacity-60';
-const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
-function formatTimestamp(value: string) {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value || '—' : dateFormatter.format(parsed);
-}
 function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return <div className="space-y-1"><label htmlFor={id} className={inputLabelClass}>{label}</label>{children}</div>;
 }
@@ -56,6 +52,16 @@ function VersionReview({ title, review, disabled, onRead, note }: {
   </div>;
 }
 
+/** EntryMeta shows when an entry last changed and a file's size. A folder is synthesized from its files: it has their newest time and no size. */
+function EntryMeta({ id, entry, selected }: { id: string; entry: FileEntry; selected: boolean }) {
+  const modified = formatListTimestamp(entry.updated_at);
+  // The muted gray is unreadable on the accent background of a hovered or selected row.
+  return <span id={id} className={cn('flex shrink-0 gap-3 whitespace-nowrap text-xs font-normal tabular-nums', selected ? 'text-foreground/80' : 'text-muted-foreground group-hover:text-foreground/80')}>
+    {modified && <time dateTime={entry.updated_at} title={`Last modified: ${formatTimestamp(entry.updated_at)}`}>{modified}</time>}{' '}
+    <span className="sm:w-20 sm:text-right" title={entry.type === 'FILE' ? formatExactBytes(entry.size) : undefined}>{entry.type === 'FILE' && formatStorageBytes(entry.size)}</span>
+  </span>;
+}
+
 function FileTreeNode({ entry, level, expanded, cache, loading, onToggle, onSelect, selected, disabled }: {
   entry: FileEntry; level: number; expanded: Set<string>; cache: DirCache; loading: Set<string>;
   onToggle: (entry: FileEntry) => void; onSelect: (path: string) => void; selected: string; disabled: boolean;
@@ -63,13 +69,18 @@ function FileTreeNode({ entry, level, expanded, cache, loading, onToggle, onSele
   const directory = entry.type === 'DIRECTORY';
   const open = expanded.has(entry.path);
   const children = cache[entry.path];
+  const nameId = useId();
+  const metaId = useId();
   return <div>
-    <button type="button" disabled={disabled} aria-expanded={directory ? open : undefined}
-      className={cn('flex w-full items-center gap-2 rounded-sm py-1 pr-2 text-left text-sm hover:bg-accent/50 disabled:opacity-60', selected === entry.path && 'bg-accent font-medium')}
+    <button type="button" disabled={disabled} aria-expanded={directory ? open : undefined} aria-labelledby={nameId} aria-describedby={metaId}
+      className={cn('group flex w-full items-center gap-2 rounded-sm py-1 pr-2 text-left text-sm hover:bg-accent/50 disabled:opacity-60', selected === entry.path && 'bg-accent/50 font-medium')}
       style={{ paddingLeft: `${Math.max(4, level * 16)}px` }} onClick={() => directory ? onToggle(entry) : onSelect(entry.path)}>
       {directory ? loading.has(entry.path) ? <RefreshCw className="h-4 w-4 animate-spin" /> : open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" /> : <span className="w-4" />}
       {directory ? open ? <FolderOpen className="h-4 w-4 text-primary" /> : <Folder className="h-4 w-4 text-primary" /> : <FileText className="h-4 w-4" />}
-      <span className="truncate">{entry.name || entry.path}</span>
+      <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
+        <span id={nameId} className="truncate sm:flex-1">{entry.name || entry.path}</span>
+        <EntryMeta id={metaId} entry={entry} selected={selected === entry.path} />
+      </span>
     </button>
     {directory && open && children && <div>{children.entries.map((child) => <FileTreeNode key={child.path} entry={child} level={level + 1} expanded={expanded} cache={cache} loading={loading} onToggle={onToggle} onSelect={onSelect} selected={selected} disabled={disabled} />)}
       {children.hasMore && <p className="pl-8 text-xs text-muted-foreground">List truncated; browse this prefix with a higher limit.</p>}

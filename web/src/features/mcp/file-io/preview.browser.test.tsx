@@ -249,3 +249,87 @@ describe('File Preview scroll stability in a real browser', () => {
     });
   });
 });
+
+/** contrast is the WCAG ratio between an element's text and the backgrounds painted behind it. */
+function contrast(element: Element) {
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const luminance = (color: string) => {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1); // Translucent colors blend with what is already painted.
+    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ancestors: Element[] = [];
+  for (let node: Element | null = element; node; node = node.parentElement) ancestors.unshift(node);
+  let behind = luminance('white');
+  for (const node of ancestors) behind = luminance(getComputedStyle(node).backgroundColor);
+  const text = luminance(getComputedStyle(element).color);
+  return (Math.max(behind, text) + 0.05) / (Math.min(behind, text) + 0.05);
+}
+
+describe('Workspace Browser rows in a real browser', () => {
+  it.each([[1280, 720], [390, 844]])('keeps the time and size readable beside a long file name at %ix%i', async (width, height) => {
+    await page.viewport(width, height);
+    const fallback = tool.getMockImplementation()!;
+    const updated_at = '2026-12-23T12:34:56Z';
+    const listed = [
+      { name: `${'long-file-name-'.repeat(20)}.md`, path: '/long.md', type: 'FILE', size: 999_990, created_at: updated_at, updated_at },
+      { name: 'a.txt', path: '/a.txt', type: 'FILE', size: 4, created_at: updated_at, updated_at: '2026-01-02T03:04:05Z' },
+    ];
+    tool.mockImplementation(async (...args) => args[1] === 'file_list' ? { entries: listed, has_more: false } : fallback(...args));
+    render(<FileIOPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh list' }));
+    const short = await screen.findByRole('button', { name: 'a.txt' });
+    const long = screen.getByRole('button', { name: /^long-file-name/ });
+
+    for (const row of [short, long]) {
+      const box = row.getBoundingClientRect();
+      const name = document.getElementById(row.getAttribute('aria-labelledby')!)!;
+      const meta = document.getElementById(row.getAttribute('aria-describedby')!)!;
+      const time = meta.querySelector('time')!, size = time.nextElementSibling!;
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+      for (const part of [time, size]) {
+        expect(part.scrollWidth).toBeLessThanOrEqual(Math.ceil(part.getBoundingClientRect().width));
+        expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(box.right);
+      }
+      expect(time.getBoundingClientRect().right).toBeLessThan(size.getBoundingClientRect().left);
+      // Beside the name when there is room, below it on a phone: never on top of it.
+      if (width >= 640) expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(meta.getBoundingClientRect().left);
+      else expect(name.getBoundingClientRect().bottom).toBeLessThanOrEqual(meta.getBoundingClientRect().top);
+      expect(getComputedStyle(meta).color).not.toBe(getComputedStyle(name).color);
+    }
+    if (width >= 640) {
+      const right = (row: HTMLElement) => row.querySelector('time')!.getBoundingClientRect().right;
+      expect(Math.abs(right(short) - right(long))).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it.each(['light', 'dark'])('keeps the weaker metadata color legible on plain, hovered and selected rows (%s)', async (theme) => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      await openPreview(); // Opening a file selects its row.
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const row = await screen.findByRole('button', { name: 'a.txt' });
+      const part = (attribute: string) => document.getElementById(row.getAttribute(attribute)!)!;
+      const check = (state: string) => {
+        const name = contrast(part('aria-labelledby')), meta = contrast(part('aria-describedby'));
+        expect(meta, `${state} metadata contrast`).toBeGreaterThanOrEqual(4.5);
+        expect(meta, `${state} metadata must stay weaker than the name`).toBeLessThan(name);
+      };
+      const refresh = screen.getByRole('button', { name: 'Refresh list' });
+      await userEvent.hover(refresh);
+      check('selected');
+      await userEvent.hover(row);
+      check('selected and hovered');
+      cleanup();
+      render(<FileIOPage />);
+      await userEvent.click(screen.getByRole('button', { name: 'Refresh list' }));
+      const plain = await screen.findByRole('button', { name: 'a.txt' });
+      const meta = document.getElementById(plain.getAttribute('aria-describedby')!)!;
+      expect(contrast(meta)).toBeGreaterThanOrEqual(4.5);
+      await userEvent.hover(plain);
+      expect(contrast(meta)).toBeGreaterThanOrEqual(4.5);
+    } finally { document.documentElement.classList.remove('dark'); }
+  });
+});
