@@ -82,6 +82,16 @@ paid-provider calls or production secrets. Test source is not evidence that test
 passed: consult the exact PR head's check results and PR validation notes.
 The [fast-CI policy](fast_ci.md) governs automatic checks and deliberate database acceptance.
 
+## Workspace Browser rows
+
+Each file row shows its last modified time, in the browser's time zone, and its
+size. Sizes use the same decimal units as the usage panel: whole bytes below
+1 KB, then KB, MB, and larger units with two decimals. Hover over either value
+for the time with seconds or the exact byte count. A folder shows the newest
+modification time among the files below it and no size. The list reloads after
+console writes, restores, moves, and deletes; use **Refresh list** to see
+changes made by another client.
+
 ## Storage usage
 
 The File IO console shows live bytes and file counts for the current API key
