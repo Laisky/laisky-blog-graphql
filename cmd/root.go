@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,7 +37,9 @@ func initialize(ctx context.Context, cmd *cobra.Command) error {
 		return errors.Wrap(err, "bind pflags")
 	}
 
-	setupSettings(ctx)
+	if err := setupSettings(ctx); err != nil {
+		return errors.Wrap(err, "setup settings")
+	}
 	setupLogger(ctx)
 	setupLibrary(ctx)
 	setupModules(ctx)
@@ -70,21 +74,38 @@ func setupLibrary(_ context.Context) {
 	}
 }
 
-func setupSettings(_ context.Context) {
-	// mode
-	if gconfig.Shared.GetBool("debug") {
+func setupSettings(_ context.Context) error {
+	// Preserve the legacy CLI-only startup debug behavior for configurations
+	// that do not explicitly set debug in the environment.
+	debugMode := gconfig.Shared.GetBool("debug")
+	cfgPath := gconfig.Shared.GetString("config")
+	if err := config.LoadStartup(cfgPath); err != nil {
+		return errors.Wrap(err, "load startup configuration")
+	}
+	if hasStartupDebugEnv() {
+		debugMode = gconfig.Shared.GetBool("debug")
+	}
+	if debugMode {
 		fmt.Println("run in debug mode")
 		gconfig.Shared.Set("log-level", "debug")
-	} else { // prod mode
+	} else {
 		fmt.Println("run in prod mode")
 	}
-
-	// clock
 	gutils.SetInternalClock(100 * time.Millisecond)
+	return nil
+}
 
-	// load configuration
-	cfgPath := gconfig.Shared.GetString("config")
-	config.LoadFromFile(cfgPath)
+// hasStartupDebugEnv recognizes a raw or JSON debug override without reading
+// or exposing its value. Explicitly changed flags still take precedence.
+func hasStartupDebugEnv() bool {
+	for _, item := range os.Environ() {
+		name, _, _ := strings.Cut(item, "=")
+		suffix, ok := strings.CutPrefix(name, config.EnvPrefix+"_")
+		if ok && (strings.EqualFold(suffix, "debug") || strings.EqualFold(suffix, "_debug")) {
+			return true
+		}
+	}
+	return false
 }
 
 func setupLogger(ctx context.Context) {
@@ -116,7 +137,7 @@ func init() {
 	rootCMD.PersistentFlags().Bool("debug", false, "run in debug mode")
 	rootCMD.PersistentFlags().Bool("dry", false, "run in dry mode")
 	rootCMD.PersistentFlags().String("listen", "localhost:8080", "like `localhost:8080`")
-	rootCMD.PersistentFlags().StringP("config", "c", "/etc/laisky-blog-graphql/settings.yml", "config file path")
+	rootCMD.PersistentFlags().StringP("config", "c", "/etc/laisky-blog-graphql/settings.yml", "config file path (empty for environment-only configuration)")
 	rootCMD.PersistentFlags().String("log-level", "info", "`debug/info/error`")
 	rootCMD.PersistentFlags().StringSliceP("tasks", "t", []string{},
 		"which tasks want to runnning, like\n ./main -t t1,t2,heartbeat")

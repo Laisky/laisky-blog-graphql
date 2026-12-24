@@ -47,6 +47,32 @@ func newArdrive(walletPath, gatewayURL string) *Ardrive {
 		// Defer the error — Upload will fail with a clear message.
 		return &Ardrive{}
 	}
+	return newArdriveWithSigner(signer, gatewayURL)
+}
+
+// NewArdriveFromJSON creates the uploader from a JWK supplied directly in
+// memory. Malformed keys fail startup without echoing secret payloads or
+// falling back to a file. The check is entirely local; it never sends a
+// network request or signs a transaction.
+func NewArdriveFromJSON(walletJSON []byte) (*Ardrive, error) {
+	return newArdriveFromJSON(walletJSON, arweaveGateway)
+}
+
+func newArdriveFromJSON(walletJSON []byte, gatewayURL string) (*Ardrive, error) {
+	signer, err := goar.NewSigner(walletJSON)
+	if err != nil {
+		return nil, errors.New("invalid Arweave wallet JSON")
+	}
+	message := []byte("laisky-blog-graphql: local Arweave wallet validation")
+	sig, err := signer.SignMsg(message)
+	if err != nil || utils.Verify(message, signer.PubKey, sig) != nil {
+		return nil, errors.New("invalid Arweave wallet signing key")
+	}
+	return newArdriveWithSigner(signer, gatewayURL), nil
+}
+
+// newArdriveWithSigner initializes the same uploader regardless of wallet source.
+func newArdriveWithSigner(signer *goar.Signer, gatewayURL string) *Ardrive {
 	return &Ardrive{
 		signer:        signer,
 		gateway:       newGatewayClient(gatewayURL),

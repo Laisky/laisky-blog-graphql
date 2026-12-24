@@ -8,7 +8,7 @@ require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/Laisky/errors/v2 v2.0.1
 	github.com/Laisky/gin-middlewares/v7 v7.0.3-0.20261028171254-114404b102a5
-	github.com/Laisky/go-config/v2 v2.0.0
+	github.com/Laisky/go-config/v2 v2.1.0
 	github.com/Laisky/go-redis/v2 v2.0.2
 	github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141605-51efb497ce7c
 	github.com/Laisky/zap v1.27.1-0.20261010181908-c0039128a331
@@ -157,6 +157,7 @@ require (
 	github.com/mattn/go-runewidth v0.0.32 // indirect
 	github.com/minio/crc64nvme v1.1.1 // indirect
 	github.com/minio/md5-simd v1.1.2 // indirect
+	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/monnand/dhkx v0.0.0-20180522003156-9e5b033f1ac4 // indirect
@@ -186,6 +187,7 @@ require (
 	github.com/sosodev/duration v1.4.0 // indirect
 	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
+	github.com/spf13/jwalterweatherman v1.1.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.10.0 // indirect
