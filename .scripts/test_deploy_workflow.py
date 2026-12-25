@@ -32,7 +32,7 @@ if pathlib.Path(sys.argv[0]).name == "vps-compose":
     assert args and args[0] == "b1", args
     if scenario == "wrapper_failure" and args[1:] == ["config", "--quiet"]:
         sys.exit(47)
-    args = ["compose", "-f", "b1-docker-compose.yml"] + args[1:]
+    args = ["compose", "--project-directory", ".", "-f", "compose/b1.yml"] + args[1:]
 elif pathlib.Path(sys.argv[0]).name == "docker" and args[:1] == ["compose"] and args[1:2] != ["version"]:
     sys.exit(43)
 if args[:2] == ["compose", "version"]:
