@@ -26,6 +26,8 @@ import (
 )
 
 const (
+	otlpEnabled   = "true"
+	otlpDisabled  = "false"
 	otlpQueueSize = 512
 	otlpBatchSize = 128
 	otlpTimeout   = 5 * time.Second
@@ -101,22 +103,22 @@ func ConfigureOTLP(ctx context.Context) (func(context.Context) error, error) {
 	}
 	endpoint := strings.TrimSpace(os.Getenv("APP_LOG_OTLP_ENDPOINT"))
 	traceEnabled := os.Getenv("APP_TRACE_OTLP_ENABLED")
-	if traceEnabled != "" && traceEnabled != "false" && traceEnabled != "true" {
+	if traceEnabled != "" && traceEnabled != otlpDisabled && traceEnabled != otlpEnabled {
 		return nil, errors.New("invalid application OTLP trace opt-in")
 	}
-	if endpoint == "" && traceEnabled == "true" {
+	if endpoint == "" && traceEnabled == otlpEnabled {
 		return nil, errors.New("application OTLP traces require the configured log endpoint")
 	}
 	if endpoint == "" {
 		return func(context.Context) error { return nil }, nil
 	}
 	privateHTTP := os.Getenv("APP_LOG_OTLP_ALLOW_PRIVATE_HTTP")
-	if privateHTTP != "" && privateHTTP != "false" && privateHTTP != "true" {
+	if privateHTTP != "" && privateHTTP != otlpDisabled && privateHTTP != otlpEnabled {
 		return nil, errors.New("invalid application OTLP private HTTP opt-in")
 	}
 	config := otlpConfig{
-		allowPrivateHTTP: privateHTTP == "true",
-		traceEnabled:     traceEnabled == "true",
+		allowPrivateHTTP: privateHTTP == otlpEnabled,
+		traceEnabled:     traceEnabled == otlpEnabled,
 		endpoint:         endpoint, tokenFile: os.Getenv("APP_LOG_OTLP_TOKEN_FILE"), caFile: os.Getenv("APP_LOG_OTLP_CA_FILE"),
 		host: os.Getenv("APP_LOG_OTLP_HOST"), environment: os.Getenv("APP_LOG_OTLP_ENV"),
 	}

@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"context"
 	"net/http"
 
 	"go.opentelemetry.io/otel/propagation"
@@ -30,5 +29,5 @@ func InjectTraceContext(request *http.Request) {
 	clean := trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID: span.TraceID(), SpanID: span.SpanID(), TraceFlags: span.TraceFlags(),
 	})
-	(propagation.TraceContext{}).Inject(trace.ContextWithSpanContext(context.Background(), clean), propagation.HeaderCarrier(request.Header))
+	(propagation.TraceContext{}).Inject(trace.ContextWithSpanContext(request.Context(), clean), propagation.HeaderCarrier(request.Header))
 }
