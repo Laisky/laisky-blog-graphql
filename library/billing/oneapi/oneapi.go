@@ -121,6 +121,7 @@ func ConsumeAt(ctx context.Context, baseURL, apikey string, cost Price, costReas
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	httpclient.InjectTraceContext(req)
 
 	// A consume is never refused locally (the tool call already ran), but it
 	// shares one-api's per-IP REST limit, so the API key gate must see it.

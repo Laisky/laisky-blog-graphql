@@ -22,6 +22,7 @@ import (
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 const (
@@ -34,6 +35,7 @@ const (
 type otlpConfig struct {
 	endpoint, tokenFile, caFile, host, environment string
 	allowLoopbackHTTP, allowPrivateHTTP            bool
+	traceEnabled                                   bool
 	// Optional isolated test resolver and dialer; production uses the default resolver and dialer.
 	privateLookupIP      func(context.Context, string, string) ([]netip.Addr, error)
 	privateDial          func(context.Context, string, string) (net.Conn, error)
@@ -45,6 +47,7 @@ type otlpConfig struct {
 type otlpRuntime struct {
 	config                              otlpConfig
 	provider                            *sdklog.LoggerProvider
+	traceProvider                       *sdktrace.TracerProvider
 	logger                              otellog.Logger
 	emitted, exported, failed, rejected atomic.Uint64
 	admission                           sync.RWMutex
@@ -97,6 +100,13 @@ func ConfigureOTLP(ctx context.Context) (func(context.Context) error, error) {
 		return configuredOTLP.shutdown, nil
 	}
 	endpoint := strings.TrimSpace(os.Getenv("APP_LOG_OTLP_ENDPOINT"))
+	traceEnabled := os.Getenv("APP_TRACE_OTLP_ENABLED")
+	if traceEnabled != "" && traceEnabled != "false" && traceEnabled != "true" {
+		return nil, errors.New("invalid application OTLP trace opt-in")
+	}
+	if endpoint == "" && traceEnabled == "true" {
+		return nil, errors.New("application OTLP traces require the configured log endpoint")
+	}
 	if endpoint == "" {
 		return func(context.Context) error { return nil }, nil
 	}
@@ -106,6 +116,7 @@ func ConfigureOTLP(ctx context.Context) (func(context.Context) error, error) {
 	}
 	config := otlpConfig{
 		allowPrivateHTTP: privateHTTP == "true",
+		traceEnabled:     traceEnabled == "true",
 		endpoint:         endpoint, tokenFile: os.Getenv("APP_LOG_OTLP_TOKEN_FILE"), caFile: os.Getenv("APP_LOG_OTLP_CA_FILE"),
 		host: os.Getenv("APP_LOG_OTLP_HOST"), environment: os.Getenv("APP_LOG_OTLP_ENV"),
 	}
@@ -206,15 +217,26 @@ func newOTLPRuntime(ctx context.Context, config otlpConfig) (*otlpRuntime, error
 		return nil, errors.New("cannot initialize application OTLP exporter")
 	}
 	runtime := &otlpRuntime{config: config}
+	identity := resource.NewSchemaless(attribute.String("service.name", "graphql"),
+		attribute.String("service.namespace", "laisky"), attribute.String("host.name", config.host),
+		attribute.String("deployment.environment.name", config.environment))
+	if config.traceEnabled {
+		traceEndpoint := *endpoint
+		traceEndpoint.Path = "/v1/traces"
+		runtime.traceProvider, err = newPrivateTraceProvider(ctx, traceEndpoint.String(), tokenText, client, tlsConfig, config, identity)
+		if err != nil {
+			_ = exporter.Shutdown(ctx)
+			transport.CloseIdleConnections()
+			return nil, err
+		}
+	}
 	counted := &privateExporter{delegate: exporter, runtime: runtime, transport: transport}
 	processor := sdklog.NewBatchProcessor(counted,
 		sdklog.WithMaxQueueSize(config.queueSize), sdklog.WithExportMaxBatchSize(config.batchSize),
 		sdklog.WithExportInterval(config.interval), sdklog.WithExportTimeout(config.timeout))
 	runtime.provider = sdklog.NewLoggerProvider(
 		sdklog.WithProcessor(processor),
-		sdklog.WithResource(resource.NewSchemaless(attribute.String("service.name", "graphql"),
-			attribute.String("service.namespace", "laisky"), attribute.String("host.name", config.host),
-			attribute.String("deployment.environment.name", config.environment))),
+		sdklog.WithResource(identity),
 		sdklog.WithAttributeCountLimit(-1), sdklog.WithAttributeValueLengthLimit(-1))
 	runtime.logger = runtime.provider.Logger("github.com/Laisky/laisky-blog-graphql/library/log")
 	return runtime, nil
@@ -277,7 +299,14 @@ func (r *otlpRuntime) shutdown(ctx context.Context) error {
 		r.admission.Unlock()
 		drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if err := r.provider.Shutdown(drainCtx); err != nil {
+		var traceErr error
+		var drains sync.WaitGroup
+		if r.traceProvider != nil {
+			drains.Go(func() { traceErr = r.traceProvider.Shutdown(drainCtx) })
+		}
+		logErr := r.provider.Shutdown(drainCtx)
+		drains.Wait()
+		if logErr != nil || traceErr != nil {
 			r.shutdownErr = errors.New("application OTLP shutdown failed")
 		}
 	})
