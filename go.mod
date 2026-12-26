@@ -7,7 +7,7 @@ require (
 	github.com/99designs/gqlgen v0.17.98
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/Laisky/errors/v2 v2.0.1
-	github.com/Laisky/gin-middlewares/v7 v7.0.3-0.20261028171254-114404b102a5
+	github.com/Laisky/gin-middlewares/v7 v7.0.3-0.20261226222920-c2f381a8f595
 	github.com/Laisky/go-config/v2 v2.1.0
 	github.com/Laisky/go-redis/v2 v2.0.2
 	github.com/Laisky/go-utils/v6 v6.4.1-0.20261204141605-51efb497ce7c
@@ -34,6 +34,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/rivo/uniseg v0.4.7
 	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/vektah/gqlparser/v2 v2.5.64
 	github.com/xlzd/gotp v0.1.0
@@ -70,7 +71,7 @@ require (
 	github.com/Laisky/errors v0.9.2 // indirect
 	github.com/Laisky/fast-skiplist/v2 v2.0.1 // indirect
 	github.com/Laisky/go-chaining v0.0.0-20180507092046-43dcdc5a21be // indirect
-	github.com/Laisky/go-gin-prometheus v1.0.1 // indirect
+	github.com/Laisky/go-gin-prometheus v1.0.2-0.20261226221801-12952baef846 // indirect
 	github.com/Laisky/go-utils/v3 v3.5.0 // indirect
 	github.com/Laisky/go-utils/v5 v5.2.1 // indirect
 	github.com/Laisky/golang-fifo v1.0.1-0.20240403092208-1d90c6c33e11 // indirect
@@ -188,7 +189,6 @@ require (
 	github.com/spf13/afero v1.16.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/jwalterweatherman v1.1.0 // indirect
-	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.10.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect

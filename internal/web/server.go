@@ -212,7 +212,7 @@ func RunServerContext(ctx context.Context, addr string, resolver *Resolver) erro
 
 	frontendSPA := newFrontendSPAHandler(log.Logger.Named("frontend_spa"), prefix.internal, publicOrigin)
 
-	if err := ginMw.EnableMetric(server); err != nil {
+	if err := enableWebMetrics(server, siteConfigs, publicOrigin); err != nil {
 		log.Logger.Panic("enable metric server", zap.Error(err))
 	}
 
