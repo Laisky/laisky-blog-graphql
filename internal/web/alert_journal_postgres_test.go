@@ -151,6 +151,14 @@ func TestPostgresAlertJournalCursor(t *testing.T) {
 	var count int
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM telegram_alert_journal_event").Scan(&count))
 	require.Equal(t, 20000, count)
+	// Cleanup runs even when the scope configuration is disabled.
+	maintenance, stop := context.WithCancel(ctx)
+	defer stop()
+	go alertjournal.MaintainExpired(maintenance, pool)
+	require.Eventually(t, func() bool {
+		var remaining int
+		return pool.QueryRow(ctx, "SELECT count(*) FROM telegram_alert_journal_event WHERE received_at<=statement_timestamp()-interval '24 hours'").Scan(&remaining) == nil && remaining == 0
+	}, 5*time.Second, 50*time.Millisecond)
 	restarted := alertjournal.New(pool, "synthetic-alert-id", 101)
 	require.NoError(t, restarted.Prepare(ctx))
 	resumed, err := restarted.Read(ctx, capped.Cursor, 10)
@@ -161,13 +169,28 @@ func TestPostgresAlertJournalCursor(t *testing.T) {
 // TestPostgresScopedAlertJournalEndToEnd drives real GraphQL and GCP ingress,
 // real legacy subscriber DAO, real PostgreSQL and the mounted authenticated
 // read endpoint. Only one-api authority and Telegram network are loopback.
-func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
+func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) { testScopedAlertJournal(t, false) }
+
+// TestPostgresScopedAlertJournalCoexistsWithDedup remains source-compatible
+// when notification deduplication is not yet released. Once both are present,
+// it verifies that accepted occurrences remain distinct from notifications.
+func TestPostgresScopedAlertJournalCoexistsWithDedup(t *testing.T) {
+	var candidate *telegramSvc.Telegram
+	if _, ok := any(candidate).(interface {
+		ConfigureAlertDedup(context.Context, *pgxpool.Pool)
+	}); !ok {
+		t.Skip("independent notification dedup feature not present")
+	}
+	testScopedAlertJournal(t, true)
+}
+
+func testScopedAlertJournal(t *testing.T, enableDedup bool) {
 	setupGinTestMode()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db := newAlertMongo(t, ctx)
 	pool := newJournalPostgres(t, ctx)
-	for _, key := range []string{"tasks", "settings.telegram.max_len", "settings.telegram.throttle.total_burst", "settings.telegram.throttle.total_per_sec", "settings.telegram.throttle.each_title_per_sec", "settings.telegram.throttle.each_title_burst", "settings.telegram.alert_journal.alert_id", "settings.telegram.alert_journal.owner_uid", "settings.telegram.alert_journal.reader_key_hash"} {
+	for _, key := range []string{"tasks", "settings.telegram.max_len", "settings.telegram.throttle.total_burst", "settings.telegram.throttle.total_per_sec", "settings.telegram.throttle.each_title_per_sec", "settings.telegram.throttle.each_title_burst", "settings.telegram.alert_journal.alert_id", "settings.telegram.alert_journal.owner_uid", "settings.telegram.alert_journal.reader_key_hash", "settings.telegram.semantic_dedup.disabled"} {
 		prior := gconfig.Shared.Get(key)
 		t.Cleanup(func() { gconfig.Shared.Set(key, prior) })
 		gconfig.Shared.Set(key, 1000)
@@ -193,6 +216,14 @@ func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
 	svc, err := telegramSvc.New(ctx, telegramDao.NewMonitor(ssoMongoDB{db}), nil, nil, nil, receiverAlertToken, endpoint.URL)
 	require.NoError(t, err)
 	svc.ConfigureAlertJournal(ctx, pool)
+	if enableDedup {
+		gconfig.Shared.Set("settings.telegram.semantic_dedup.disabled", false)
+		configurer, ok := any(svc).(interface {
+			ConfigureAlertDedup(context.Context, *pgxpool.Pool)
+		})
+		require.True(t, ok)
+		configurer.ConfigureAlertDedup(ctx, pool)
+	}
 	require.True(t, svc.AlertJournalEnabled())
 	resolver := NewResolver(ResolverArgs{TelegramSvc: svc, TelegramCtl: telegram.NewTelegram(ctx, svc)})
 	gql := handler.New(NewExecutableSchema(Config{Resolvers: resolver}))
@@ -241,10 +272,13 @@ func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
 	read("sk-other-valid", "", 403)
 	read(receiverAlertToken, "", 401)
 	read(reader, "?owner_uid=102", 400)
-	body := "logger: \x60go-ramjet.run_dynamic_web_crawler.verified_crawler_task\x60\ntime: \x602026-12-26T10:55:21Z\x60\nlevel: \x60error\x60\nmessage: \x60private secret DO-NOT-STORE\x60\n{\"source_service\":\"go-ramjet\",\"upstream_status\":419,\"error\":\"Invalid http status code or phrase (-32602) DO-NOT-STORE\",\"token\":\"DO-NOT-STORE\",\"url\":\"https://private.example/DO-NOT-STORE\"}"
+	body := "logger: \x60go-ramjet.run_dynamic_web_crawler.verified_crawler_task\x60\ntime: \x602026-12-26T10:55:21Z\x60\nlevel: \x60error\x60\nmessage: \x60private secret DO-NOT-STORE\x60\n{\"source_service\":\"go-ramjet\",\"target_hostname\":\"synthetic.test\",\"upstream_status\":419,\"error\":\"Invalid http status code or phrase (-32602) DO-NOT-STORE\",\"token\":\"DO-NOT-STORE\",\"url\":\"https://private.example/DO-NOT-STORE\"}"
 	require.NotEmpty(t, harness.call(t, "bad-token", body).Errors)
 	require.Empty(t, page("").Events)
 	require.Empty(t, harness.call(t, receiverAlertToken, body).Errors)
+	if enableDedup {
+		require.Empty(t, harness.call(t, receiverAlertToken, strings.Replace(body, `"source_service":"go-ramjet"`, `"source_service":"go-ramjet","task_id":"another-occurrence"`, 1)).Errors)
+	}
 	require.Empty(t, harness.call(t, receiverAlertToken, "opaque private DO-NOT-STORE").Errors)
 	p := page("?limit=1")
 	require.Len(t, p.Events, 1)
@@ -254,8 +288,14 @@ func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
 	require.True(t, p.BestEffort)
 	require.NotContains(t, read(reader, "", 200), "DO-NOT-STORE")
 	next := page("?cursor=" + url.QueryEscape(p.Cursor))
-	require.Len(t, next.Events, 1)
-	require.Equal(t, "opaque", next.Events[0].Kind)
+	if enableDedup {
+		require.Len(t, next.Events, 2)
+		require.Equal(t, "structured", next.Events[0].Kind)
+		require.Equal(t, "opaque", next.Events[1].Kind)
+	} else {
+		require.Len(t, next.Events, 1)
+		require.Equal(t, "opaque", next.Events[0].Kind)
+	}
 	// Actual cloud ingress: exact stable incident retry records once but does not
 	// alter existing provider fanout (dedup #125 is independent).
 	post := func(typ, token, incident string) {
@@ -272,10 +312,19 @@ func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
 	post(receiverAlertType, receiverAlertToken, "stable-2")
 	post("other_alert", "other-token", "unrelated-incident")
 	after := page("")
-	require.Len(t, after.Events, 4)
-	require.Equal(t, "cloud_monitoring", after.Events[2].Kind)
+	if enableDedup {
+		require.Len(t, after.Events, 5)
+		require.Equal(t, "cloud_monitoring", after.Events[3].Kind)
+	} else {
+		require.Len(t, after.Events, 4)
+		require.Equal(t, "cloud_monitoring", after.Events[2].Kind)
+	}
 	deliveries, _ := bot.snapshot()
-	require.Len(t, deliveries, 11, "journal must not suppress original provider deliveries")
+	if enableDedup {
+		require.Len(t, deliveries, 9, "semantic suppression must not remove accepted journal occurrences")
+	} else {
+		require.Len(t, deliveries, 11, "journal must not suppress original provider deliveries")
+	}
 	var stored string
 	require.NoError(t, pool.QueryRow(ctx, "SELECT json_agg(e)::text FROM telegram_alert_journal_event e").Scan(&stored))
 	require.NotContains(t, stored, "DO-NOT-STORE")
@@ -293,7 +342,11 @@ func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) {
 	require.Len(t, recovered.Events, 1)
 	require.Greater(t, recovered.GapCount, after.GapCount)
 	deliveries, _ = bot.snapshot()
-	require.Len(t, deliveries, 15)
+	if enableDedup {
+		require.Len(t, deliveries, 13)
+	} else {
+		require.Len(t, deliveries, 15)
+	}
 	revoked.Store(true)
 	read(reader, "", 401)
 	revoked.Store(false)
