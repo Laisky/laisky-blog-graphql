@@ -136,6 +136,7 @@ func (v *OneAPITokenValidator) FetchBalance(ctx context.Context, apiKey string) 
 	}
 	request.Header.Set("Authorization", "Bearer "+apiKey)
 	request.Header.Set("Accept", "application/json")
+	httpclient.InjectTraceContext(request)
 
 	response, err := v.client.Do(request)
 	if err != nil {

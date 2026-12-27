@@ -21,6 +21,7 @@ import (
 	"github.com/Laisky/zap"
 	"github.com/gin-gonic/gin"
 	"github.com/vektah/gqlparser/v2/gqlerror"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/mcp"
 	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
@@ -529,12 +530,20 @@ func configureMCPAuthentication(logger glog.Logger) (*mcpauth.Authenticator, err
 // installs the shared middleware chain, so tests drive the same initialization
 // path as production.
 func newServerEngine(policy clientip.Policy, prefix urlPrefixConfig) (*gin.Engine, error) {
+	return newServerEngineWithTracer(policy, prefix, log.RequestTracer())
+}
+
+func newServerEngineWithTracer(policy clientip.Policy, prefix urlPrefixConfig, tracer trace.Tracer) (*gin.Engine, error) {
 	engine := gin.New()
 	if err := policy.Apply(engine); err != nil {
 		return nil, errors.Wrap(err, "apply client identity policy")
 	}
 
 	accessLogger := log.Logger.Named("gin")
+	if tracer != nil {
+		// This must enclose recovery so panic responses are observed as HTTP 500.
+		engine.Use(requestTracing(tracer))
+	}
 	engine.Use(
 		gin.Recovery(),
 		// The body budget precedes every middleware and handler that reads a body.
@@ -562,7 +571,7 @@ func newServerEngine(policy clientip.Policy, prefix urlPrefixConfig) (*gin.Engin
 func requestIdentity(policy clientip.Policy, base glog.Logger) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		ip := policy.Attach(ctx)
-		ginMw.SetLogger(ctx, base.With(zap.String("client_ip", ip)))
+		ginMw.SetLogger(ctx, log.WithRequestTrace(base.With(zap.String("client_ip", ip)), ctx.Request.Context()))
 		ctx.Next()
 	}
 }

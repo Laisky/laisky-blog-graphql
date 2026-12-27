@@ -15,6 +15,7 @@ Set these only in the deployment's private configuration, never in Git:
 | APP_LOG_OTLP_CA_FILE | Read-only PEM CA file; maximum 1 MiB |
 | APP_LOG_OTLP_HOST | Fixed operational host label, for example b1 |
 | APP_LOG_OTLP_ENV | Fixed environment label, for example production |
+| APP_TRACE_OTLP_ENABLED | Explicit true adds optional request tracing using the same private transport; default false |
 
 The resource always identifies service.name=graphql and service.namespace=laisky.
 Host/environment values must be explicitly nonempty valid UTF-8 and otherwise
@@ -116,6 +117,39 @@ SDK-internal instrumentation and partial-success handling remain SDK behavior;
 receiver-controlled response diagnostics are not covered by a universal privacy
 claim. Application-owned returned errors contain no request body, bearer token,
 receiver response text or configuration value.
+
+## Optional request tracing and log correlation
+
+Set APP_TRACE_OTLP_ENABLED=true only when the private log endpoint is configured.
+The trace provider reuses the same validated endpoint origin, bearer, TLS or
+guarded private HTTP transport, and four application resource identities. It
+exports to /v1/traces. There is no independent destination or credential, no
+global OTel provider replacement, and no tracing when omitted or false.
+
+The HTTP server records only the registered Gin route template (if present),
+a bounded method, and response status; unregistered routes become unmatched.
+A valid single W3C traceparent supplies the remote parent. Tracestate, baggage,
+raw URL/path/query, request or response payloads, headers, exception details,
+and custom user identifiers are not transferred into spans. Recovery responses
+are classified as server errors without exception text. The default sample
+rate is 5%; incoming remote trace IDs and flags cannot force a sampling
+decision because they receive independent local sampling. This can yield
+partial distributed traces when another service samples independently.
+
+Request-scoped loggers preserve their original entries and include local
+trace ID, span ID and flags. The OTLP log record also uses the native
+trace/span fields when these fields are valid and unambiguous. The configured
+One API token validation and billing calls propagate only the active traceparent
+through their existing no-redirect clients. Arbitrary URL fetches and other
+third-party requests are not instrumented by this change.
+
+Tracing has a separate bounded SDK batch queue (512 pending spans, batches of
+128), one-second partial flush and five-second export/retry deadline. Log and
+trace shutdown run concurrently within the same existing ten-second deadline.
+A trace export failure does not change the application response or local log.
+This does not claim independent trace-drop alerting, durable storage acceptance,
+or full tracing of background jobs; verify deployed traces and correlated logs
+after the separately authorized rollout.
 
 ## Validation
 

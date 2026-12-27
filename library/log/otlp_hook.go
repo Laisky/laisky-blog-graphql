@@ -48,6 +48,10 @@ func (r *otlpRuntime) emitContext(entry zapcore.Entry, fields []zapcore.Field, i
 	record.SetSeverityText(entry.Level.String())
 	record.AddAttributes(attrs...)
 	r.emitted.Add(1)
-	r.logger.Emit(context.Background(), record)
+	ctx := context.Background()
+	if r.traceProvider != nil {
+		ctx = traceLogContext(attrs)
+	}
+	r.logger.Emit(ctx, record)
 	return nil
 }
