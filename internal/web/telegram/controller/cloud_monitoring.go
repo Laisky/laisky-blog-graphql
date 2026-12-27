@@ -385,14 +385,15 @@ func (h *CloudMonitoringWebhook) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	deliverCtx, cancel := context.WithTimeout(ctx, h.deliveryTimeout)
-	defer cancel()
 	incidentID := ""
 	if cloudMonitoringIncidentIDPattern.MatchString(incident.IncidentID) {
 		incidentID = incident.IncidentID
 	}
 	event, stableID := alertjournal.CloudEvent(complete, incidentID, incident.stateLabel(), incident.Severity)
-	deliverCtx = context.WithValue(deliverCtx, journalContextKey{}, journalProjection{event: event, stableID: stableID})
+	ctx = context.WithValue(ctx, journalContextKey{}, journalProjection{event: event, stableID: stableID})
+
+	deliverCtx, cancel := context.WithTimeout(ctx, h.deliveryTimeout)
+	defer cancel()
 	if _, err = h.sender.deliverAuthorizedAlert(deliverCtx, alert, complete); err != nil {
 		logger.Error("forward cloud monitoring incident", zap.Error(err))
 		var fanout *AlertFanoutError

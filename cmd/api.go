@@ -270,9 +270,6 @@ func runAPI(ctx context.Context) error {
 				logger.Error("telegram alert throttle configuration is invalid; telegram alerting stays disabled",
 					zap.Error(throttleErr))
 			}
-			if mcpStoresOpened != nil {
-				args.TelegramSvc.ConfigureAlertJournal(ctx, mcpStoresOpened.pgx)
-			}
 			args.TelegramCtl = telegramCtl.NewTelegram(ctx, args.TelegramSvc)
 		}
 	} else {
@@ -286,6 +283,11 @@ func runAPI(ctx context.Context) error {
 	}
 	logger.Debug("telegram service initialization completed",
 		zap.Duration("duration", time.Since(telegramStart)))
+
+	// The scoped journal is independent of notification admission and legacy storage.
+	if args.TelegramSvc != nil && mcpStoresOpened != nil {
+		args.TelegramSvc.ConfigureAlertJournal(ctx, mcpStoresOpened.pgx)
+	}
 
 	// Setup blog service
 	blogStart := time.Now()

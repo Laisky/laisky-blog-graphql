@@ -42,16 +42,17 @@ type Interface interface {
 
 // Telegram client
 type Telegram struct {
-	stop         chan struct{}
-	bot          *tb.Bot
-	alertClient  *http.Client
-	alertJournal *AlertJournal
-	userStats    *sync.Map
+	stop        chan struct{}
+	bot         *tb.Bot
+	alertClient *http.Client
+	userStats   *sync.Map
 
 	monitorDao      *dao.Monitor
 	telegramDao     *dao.Telegram
 	UploadDao       *dao.Upload
 	askUserTokenDao *dao.AskUserToken
+
+	alertJournal *AlertJournal
 
 	askUserService  *askuser.Service
 	askUserRequests *sync.Map // map[int]uuid.UUID (MessageID -> RequestID)
