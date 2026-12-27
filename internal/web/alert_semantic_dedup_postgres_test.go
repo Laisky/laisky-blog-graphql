@@ -3,12 +3,13 @@ package web
 import (
 	"context"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	gconfig "github.com/Laisky/go-config/v2"
 	"github.com/stretchr/testify/require"

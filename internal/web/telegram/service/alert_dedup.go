@@ -2,10 +2,11 @@ package service
 
 import (
 	"context"
+	"time"
+
 	gmw "github.com/Laisky/gin-middlewares/v7"
 	gconfig "github.com/Laisky/go-config/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"time"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dao"
 )
