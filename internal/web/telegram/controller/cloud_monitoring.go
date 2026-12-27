@@ -19,6 +19,7 @@ import (
 	"github.com/Laisky/zap"
 	"golang.org/x/time/rate"
 
+	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/alertjournal"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/model"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
 )
@@ -386,6 +387,12 @@ func (h *CloudMonitoringWebhook) ServeHTTP(w http.ResponseWriter, r *http.Reques
 
 	deliverCtx, cancel := context.WithTimeout(ctx, h.deliveryTimeout)
 	defer cancel()
+	incidentID := ""
+	if cloudMonitoringIncidentIDPattern.MatchString(incident.IncidentID) {
+		incidentID = incident.IncidentID
+	}
+	event, stableID := alertjournal.CloudEvent(complete, incidentID, incident.stateLabel(), incident.Severity)
+	deliverCtx = context.WithValue(deliverCtx, journalContextKey{}, journalProjection{event: event, stableID: stableID})
 	if _, err = h.sender.deliverAuthorizedAlert(deliverCtx, alert, complete); err != nil {
 		logger.Error("forward cloud monitoring incident", zap.Error(err))
 		var fanout *AlertFanoutError

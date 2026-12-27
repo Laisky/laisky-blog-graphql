@@ -42,10 +42,11 @@ type Interface interface {
 
 // Telegram client
 type Telegram struct {
-	stop        chan struct{}
-	bot         *tb.Bot
-	alertClient *http.Client
-	userStats   *sync.Map
+	stop         chan struct{}
+	bot          *tb.Bot
+	alertClient  *http.Client
+	alertJournal *AlertJournal
+	userStats    *sync.Map
 
 	monitorDao      *dao.Monitor
 	telegramDao     *dao.Telegram

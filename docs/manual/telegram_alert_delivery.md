@@ -132,9 +132,68 @@ unconfirmed and unattempted recipients are counted separately from accepted ones
 There are **no automatic retries**, including for 429. A caller may explicitly
 retry the full request, honoring a provider retry-after, but that can duplicate
 recipients already accepted during a partial or ambiguous earlier attempt. Two
-separate identical requests remain two events. No persisted idempotency/history
-store is added. A successful SDK `Send` is still local queue admission; the SDK's
+separate identical requests remain two delivery events. The optional scoped
+journal below does not change delivery or add a general history store. A successful SDK `Send` is still local queue admission; the SDK's
 asynchronous sender does not create a recipient-delivery receipt.
+
+## Optional 24-hour scoped alert journal
+
+The journal records accepted authorized **ingress occurrences** for exactly
+one selected monitor alert type and subscriber, before provider delivery.
+It is not a Telegram chat archive or delivery receipt, and is independent
+of notification deduplication. No other bot messages or unrelated channels
+are retained. Unknown legacy inputs remain visible as metadata-only events;
+the projection keeps only known operational service/severity/category,
+HTTP status, recognized error family, arrival time and payload byte count.
+No raw text, stack, URL, token, recipient IDs or arbitrary field values are
+stored or exposed. Exact retries of a typed GCP incident/state/body share an
+internal hash; different incident states or content remain separate.
+Legacy requests without a stable event ID remain distinct occurrences.
+
+Configure all three settings with the existing PostgreSQL pool:
+
+- `settings.telegram.alert_journal.alert_id`: immutable monitor alert type
+  ObjectID, not its editable name or push token.
+- `settings.telegram.alert_journal.owner_uid`: exact positive Telegram user ID
+  who is subscribed to that alert type.
+- `settings.telegram.alert_journal.reader_key_hash`: SHA-256 hex of the
+  explicitly authorized existing MCP API key (not a push/join token).
+  The standard MCP authenticator still verifies the key using existing
+  authentication/cache policy; the configured digest alone grants nothing.
+
+An absent or partial scope disables the journal and route. The database role
+already used by `settings.db.mcp` must create the two additive tables/indexes.
+No new database or secrets are introduced. To read, use the existing MCP
+Bearer header on `GET /api/telegram/alerts?limit=50&cursor=...` (normal URL
+prefix variants apply). No recipient, alert type, scope or filter parameters
+are accepted. Current subscription membership is checked on each read.
+An unverified/rejected credential receives 401, a different verified key or
+removed membership 403, malformed cursor/query 400, storage unavailable 503.
+Responses are no-store. Limit 1–100 (default 50); capture the returned cursor
+only after processing every event in the page. A missing cursor starts at
+the currently available 24-hour window. Poll by continuing the last cursor;
+events are ordered by committed stream sequence, not wall time.
+
+Every query excludes older rows independently of periodic cleanup. A hard
+20,000-row cap per stream may truncate the recent window under bursts;
+`gap`, `gap_count`, `earliest_sequence`, `high_watermark` and
+`coverage_since` explicitly describe observed truncation, expired cursor,
+writer restarts and detected append failures. `best_effort=true` is always
+returned: optional storage failure must not change existing Telegram
+delivery; a crash while storage is unavailable can lose events before a
+durable gap can be recorded. Restart advances the durable continuity counter
+conservatively. Do not claim exact completeness or recover previous chat
+history. Journal write errors warn with no payload and permit original fanout.
+
+Each projected row is at most 1 KiB JSON plus database/index overhead;
+20,000 rows therefore bound the retained projection payload to about
+20 MiB per configured stream, plus PostgreSQL row/index/WAL overhead.
+Minute cleanup deletes up to 5,000 expired rows per pass. For an ordinary
+stream with 100 alerts/day, projection content is at most 100 KiB/day.
+
+References: [PostgreSQL row locking](https://www.postgresql.org/docs/current/sql-select.html),
+[transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html),
+[unique constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
 ## MongoDB indexes
 
