@@ -116,7 +116,7 @@ func TestMongoAlertDedupAtomicLease(t *testing.T) {
 	require.Equal(t, telegramDao.AlertDedupSuppressed, decision)
 	indexes, err := col.Indexes().List(ctx)
 	require.NoError(t, err)
-	defer indexes.Close(ctx)
+	defer func() { require.NoError(t, indexes.Close(ctx)) }()
 	var ttl []bson.M
 	require.NoError(t, indexes.All(ctx, &ttl))
 	var haveTTL bool
