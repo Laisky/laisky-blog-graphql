@@ -3,8 +3,9 @@ package web
 import (
 	"context"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http/httptest"
-	"strings"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -19,14 +20,14 @@ import (
 	telegramSvc "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
 )
 
-// TestMongoAlertDedupAtomicLease verifies atomic state against real Mongo, not
-// a fake that cannot establish unique-key races or aggregation pipeline behavior.
-func TestMongoAlertDedupAtomicLease(t *testing.T) {
+// TestMongoAlertDedupAtomicLease verifies atomic state against real PostgreSQL, not
+// a fake that cannot establish unique-key races or SQL upsert behavior.
+func TestPostgresAlertDedupAtomicLease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	db := newAlertMongo(t, ctx)
-	first := telegramDao.NewAlertDedup(telegramDao.NewMonitor(ssoMongoDB{db}))
-	second := telegramDao.NewAlertDedup(telegramDao.NewMonitor(ssoMongoDB{db}))
+	pool := newAlertPostgres(t, ctx)
+	first := telegramDao.NewAlertDedup(pool)
+	second := telegramDao.NewAlertDedup(pool)
 	require.NoError(t, first.Prepare(ctx))
 	require.NoError(t, second.Prepare(ctx))
 	const key = "synthetic-opaque-fingerprint"
@@ -74,12 +75,12 @@ func TestMongoAlertDedupAtomicLease(t *testing.T) {
 		require.Equal(t, telegramDao.AlertDedupSuppressed, decision)
 	}
 	// A fresh service/store instance must read durable ACK and suppression counts.
-	restarted := telegramDao.NewAlertDedup(telegramDao.NewMonitor(ssoMongoDB{db}))
+	restarted := telegramDao.NewAlertDedup(pool)
 	require.NoError(t, restarted.Prepare(ctx))
 	decision, err := restarted.Claim(ctx, key, "fresh-process")
 	require.NoError(t, err)
 	require.Equal(t, telegramDao.AlertDedupSuppressed, decision)
-	col := db.Collection("alert_delivery_dedup")
+
 	var state struct {
 		LastSuccess time.Time `bson:"last_success_at"`
 		NextAllowed time.Time `bson:"next_allowed_at"`
@@ -87,15 +88,15 @@ func TestMongoAlertDedupAtomicLease(t *testing.T) {
 		Suppressed  int64     `bson:"suppressed_count"`
 		Seen        int64     `bson:"seen_count"`
 	}
-	require.NoError(t, col.FindOne(ctx, bson.M{"_id": key}).Decode(&state))
+	require.NoError(t, pool.QueryRow(ctx, "SELECT last_success_at,next_allowed_at,expires_at,suppressed_count,seen_count FROM telegram_alert_delivery_dedup WHERE fingerprint=$1", key).Scan(&state.LastSuccess, &state.NextAllowed, &state.ExpiresAt, &state.Suppressed, &state.Seen))
 	require.Equal(t, time.Hour, state.NextAllowed.Sub(state.LastSuccess), "duplicates must not extend the rolling window")
 	require.EqualValues(t, 5, state.Suppressed)
 	require.EqualValues(t, workers+5, state.Seen)
 	require.True(t, state.ExpiresAt.After(state.NextAllowed))
 	// Test explicit time boundary while TTL has not deleted the state row.
-	change, err := col.UpdateOne(ctx, bson.M{"_id": key}, bson.M{"$set": bson.M{"next_allowed_at": time.Now().Add(-time.Second)}})
+	change, err := pool.Exec(ctx, "UPDATE telegram_alert_delivery_dedup SET next_allowed_at=statement_timestamp()-interval '1 second' WHERE fingerprint=$1", key)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, change.MatchedCount)
+	require.EqualValues(t, 1, change.RowsAffected())
 	decision, err = restarted.Claim(ctx, key, "after-window")
 	require.NoError(t, err)
 	require.Equal(t, telegramDao.AlertDedupClaimed, decision)
@@ -104,7 +105,7 @@ func TestMongoAlertDedupAtomicLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, telegramDao.AlertDedupClaimed, decision, "no ACK means no suppressed hour")
 	// Simulate the previous owner's lease expiring before its remote result.
-	_, err = col.UpdateOne(ctx, bson.M{"_id": key}, bson.M{"$set": bson.M{"lease_until": time.Now().Add(-time.Second)}})
+	_, err = pool.Exec(ctx, "UPDATE telegram_alert_delivery_dedup SET lease_until=statement_timestamp()-interval '1 second' WHERE fingerprint=$1", key)
 	require.NoError(t, err)
 	decision, err = first.Claim(ctx, key, "new-owner")
 	require.NoError(t, err)
@@ -114,27 +115,22 @@ func TestMongoAlertDedupAtomicLease(t *testing.T) {
 	decision, err = second.Claim(ctx, key, "now-suppressed")
 	require.NoError(t, err)
 	require.Equal(t, telegramDao.AlertDedupSuppressed, decision)
-	indexes, err := col.Indexes().List(ctx)
+	_, err = pool.Exec(ctx, "UPDATE telegram_alert_delivery_dedup SET expires_at='epoch',next_allowed_at='epoch' WHERE fingerprint=$1", key)
 	require.NoError(t, err)
-	defer func() { require.NoError(t, indexes.Close(ctx)) }()
-	var ttl []bson.M
-	require.NoError(t, indexes.All(ctx, &ttl))
-	var haveTTL bool
-	for _, index := range ttl {
-		if index["name"] == "expires_at_ttl" {
-			require.EqualValues(t, 0, index["expireAfterSeconds"])
-			haveTTL = true
-		}
-	}
-	require.True(t, haveTTL)
+	require.NoError(t, first.Cleanup(ctx))
+	var count int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM telegram_alert_delivery_dedup").Scan(&count))
+	require.Zero(t, count)
+
 }
 
-// TestMongoSemanticAlertDedupEndToEnd drives two independently constructed
-// receiver services, a real Mongo DB and the actual loopback Telegram sender.
-func TestMongoSemanticAlertDedupEndToEnd(t *testing.T) {
+// TestPostgresSemanticAlertDedupEndToEnd drives two independently constructed
+// receiver services, legacy subscription Mongo plus PostgreSQL and the actual loopback Telegram sender.
+func TestPostgresSemanticAlertDedupEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db := newAlertMongo(t, ctx)
+	pool := newAlertPostgres(t, ctx)
 	for _, key := range []string{"tasks", "settings.telegram.max_len", "settings.telegram.throttle.total_burst", "settings.telegram.throttle.total_per_sec",
 		"settings.telegram.throttle.each_title_per_sec", "settings.telegram.throttle.each_title_burst", "settings.telegram.semantic_dedup.disabled"} {
 		prior := gconfig.Shared.Get(key)
@@ -161,6 +157,7 @@ func TestMongoSemanticAlertDedupEndToEnd(t *testing.T) {
 	newReceiver := func() *telegram.MutationResolver {
 		svc, err := telegramSvc.New(ctx, telegramDao.NewMonitor(ssoMongoDB{db}), nil, nil, nil, receiverAlertToken, endpoint.URL)
 		require.NoError(t, err)
+		svc.ConfigureAlertDedup(ctx, pool)
 		telegram.NewTelegram(ctx, svc)
 		return telegram.NewMutationResolver(svc)
 	}
@@ -227,26 +224,44 @@ func TestMongoSemanticAlertDedupEndToEnd(t *testing.T) {
 	require.Len(t, deliveries, 9)
 	require.Equal(t, "102", deliveries[8].UID)
 	// Dedup state stores only opaque keys/lease/time/counters, not the payload.
-	cursor, err := db.Collection("alert_delivery_dedup").Find(ctx, bson.M{})
-	require.NoError(t, err)
-	var rows []bson.M
-	require.NoError(t, cursor.All(ctx, &rows))
-	require.Len(t, rows, 4)
-	for _, row := range rows {
-		for key := range row {
-			switch key {
-			case "_id", "first_seen_at", "next_allowed_at", "lease_until", "lease_token", "seen_count", "suppressed_count", "decision", "last_seen_at", "expires_at", "last_success_at":
-			default:
-				t.Fatalf("unexpected retained dedup field %s", key)
-			}
-		}
-		require.Len(t, fmt.Sprint(row["_id"]), 64)
-		require.False(t, strings.Contains(fmt.Sprint(row), "synthetic.test"))
-	}
+	var count int
+	var snapshot string
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*),coalesce(json_agg(d)::text,'') FROM telegram_alert_delivery_dedup d").Scan(&count, &snapshot))
+	require.Equal(t, 4, count)
+	require.NotContains(t, snapshot, "synthetic.test")
+	require.NotContains(t, snapshot, "synthetic-task")
 	gconfig.Shared.Set("settings.telegram.semantic_dedup.disabled", true)
 	disabled := newReceiver()
 	_, err = disabled.TelegramMonitorAlert(ctx, receiverAlertType, receiverAlertToken, synthetic("disabled", 429))
 	require.NoError(t, err)
 	deliveries, _ = bot.snapshot()
 	require.Len(t, deliveries, 11, "explicit disable preserves ordinary sending")
+}
+
+// newAlertPostgres uses a private test schema, never production state.
+func newAlertPostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("ALERT_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("ALERT_TEST_POSTGRES_DSN required")
+	}
+	admin, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	name := "alert_test_" + primitive.NewObjectID().Hex()
+	_, err = admin.Exec(ctx, "CREATE SCHEMA "+name)
+	require.NoError(t, err)
+	cfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	cfg.ConnConfig.RuntimeParams["search_path"] = name
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		pool.Close()
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := admin.Exec(cleanup, "DROP SCHEMA "+name+" CASCADE")
+		require.NoError(t, err)
+		admin.Close()
+	})
+	return pool
 }

@@ -117,18 +117,6 @@ func New(ctx context.Context,
 		askUserSessions: new(sync.Map),
 	}
 
-	// The optional semantic store has a bounded index preflight; failure
-	// never changes ordinary bot startup and later alerts retry at a bounded rate.
-	if monitorDao != nil && !gconfig.Shared.GetBool("settings.telegram.semantic_dedup.disabled") {
-		store := dao.NewAlertDedup(monitorDao)
-		prepareCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		if err := store.Prepare(prepareCtx); err != nil {
-			gmw.GetLogger(ctx).Warn("telegram alert dedup index unavailable; original alert delivery retained")
-		}
-		cancel()
-		tel.alertDedup = store
-	}
-
 	if gutils.Contains(gconfig.Shared.GetStringSlice("tasks"), "telegram") {
 		// if not enable telegram task,
 		// do not consuming telegram events

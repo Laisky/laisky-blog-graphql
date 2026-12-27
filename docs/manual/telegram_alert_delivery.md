@@ -155,26 +155,24 @@ uses a narrow error template; otherwise exact bounded error details distinguish
 causes. OPEN and RESOLVED Cloud Monitoring incidents never suppress each other.
 Telegram receives the original complete text/document unchanged.
 
-MongoDB uses a unique hashed key, an atomic lease (two minutes), and
+PostgreSQL uses a unique hashed key, an atomic lease (two minutes), and
 server-side timestamps for the ACK window. A storage failure degrades to the
 older authenticated/limited send instead of losing the first alert. A rejected
 or unconfirmed provider attempt never opens a suppression window. Failed
 finalization or a crash may cause a later duplicate rather than silent loss.
 No raw event journal is added: the fixed-size state holds only a hash, lease
-nonce, timestamps, decisions and aggregate counts, with TTL cleanup after
-24 hours of inactivity. TTL deletion timing does not define suppression.
+nonce, timestamps, decisions and aggregate counts, with periodic bounded cleanup after
+24 hours of inactivity. Cleanup timing does not define suppression.
 The existing authenticated ingress budgets remain in force even for repeats.
 Low-frequency logs report suppressed/pending/degraded totals without message
 content or subscriber identifiers.
 
-Semantic suppression is enabled by default where the existing monitor DB
-supports the TTL index. To temporarily restore previous behavior, set
+Semantic suppression is enabled by default where the existing settings.db.mcp PostgreSQL pool is configured. To temporarily restore previous behavior, set
 `settings.telegram.semantic_dedup.disabled: true` before starting the service.
 No new database or credential is needed.
 
-References: [MongoDB atomic single-document writes](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/),
-[aggregation pipeline updates](https://www.mongodb.com/docs/manual/tutorial/update-documents-with-aggregation-pipeline/),
-[TTL indexes](https://www.mongodb.com/docs/manual/core/index-ttl/),
+References: [PostgreSQL INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html),
+[locking clauses](https://www.postgresql.org/docs/current/sql-select.html),
 [Alertmanager grouping and repeat policy](https://prometheus.io/docs/alerting/latest/configuration/),
 and [OpenTelemetry error classification](https://opentelemetry.io/docs/specs/semconv/attributes-registry/error/).
 

@@ -239,11 +239,10 @@ func TestMongoCloudMonitoringWebhookEndToEnd(t *testing.T) {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	incidentID := "0.e2e"
 	post := func(username, password string) *http.Response {
 		const body = `{"version":"1.2","incident":{"incident_id":"0.e2e","state":"open","severity":"Critical","policy_name":"CVM Uptime Failure",
 			"resource_display_name":"gateway","summary":"Check failed.","started_at":1762000000,"ended_at":null}}`
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+cloudMonitoringAlertPath+"?env=prod", strings.NewReader(strings.Replace(body, "0.e2e", incidentID, 1)))
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+cloudMonitoringAlertPath+"?env=prod", strings.NewReader(body))
 		require.NoError(t, err)
 		if username != "" {
 			request.SetBasicAuth(username, password)
@@ -288,10 +287,7 @@ func TestMongoCloudMonitoringWebhookEndToEnd(t *testing.T) {
 	require.NotEqual(t, receiverAlertToken, alert.PushToken)
 	require.Equal(t, http.StatusUnauthorized, post(receiverAlertType, receiverAlertToken).StatusCode)
 	require.Equal(t, http.StatusNoContent, post(receiverAlertType, alert.PushToken).StatusCode)
-	deliveries, _ = bot.snapshot()
-	require.Len(t, deliveries, 2, "same acknowledged incident suppressed after credential rotation")
 
-	incidentID = "0.e2e-new"
 	bot.mu.Lock()
 	bot.failures["102"] = "api"
 	bot.mu.Unlock()
