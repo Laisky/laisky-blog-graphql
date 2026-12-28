@@ -271,8 +271,17 @@ func runAPI(ctx context.Context) error {
 				uploadStore.Close()
 			}
 		}()
+		monitorCfg, cfgErr := loadMonitorConfig(gconfig.S.Get)
+		if cfgErr != nil {
+			return errors.Wrap(cfgErr, "load monitor configuration")
+		}
+		selectedMonitor, monitorStore, storeErr := openSelectedMonitor(ctx, monitorCfg, monitorDB, uploadStore)
+		if storeErr != nil {
+			return errors.Wrap(storeErr, "initialize selected monitor store")
+		}
+		defer monitorStore.Close()
 		args.TelegramSvc, err = telegramSvc.New(ctx,
-			telegramDao.NewMonitor(monitorDB),
+			selectedMonitor,
 			telegramDao.NewTelegram(telegramDB),
 			uploadDAO,
 			telegramDao.NewAskUserToken(monitorDB),

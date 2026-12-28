@@ -69,7 +69,7 @@ func qualifyUploadMetadataSource(ctx context.Context, col *mongo.Collection) err
 	if e != nil || len(fields) != 1 || fields[0].Key() != fieldDocumentID {
 		return errors.New("invalid upload metadata ID index")
 	}
-	direction, ok := exactUploadInteger(fields[0].Value())
+	direction, ok := exactBSONInteger(fields[0].Value())
 	if !ok || direction != 1 {
 		return errors.New("invalid upload metadata ID index direction")
 	}

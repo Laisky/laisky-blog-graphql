@@ -28,10 +28,15 @@ type uploadMetadataConfig struct {
 // A PostgreSQL selection needs the dedicated GraphQL app database and an
 // explicit transport policy. Errors contain configuration field names only.
 func loadUploadMetadataConfig(get configGetter) (uploadMetadataConfig, error) {
+	return loadGQAppBackendConfig(get, uploadMetadataBackendKey, "settings.db.telegram.db", "upload metadata")
+}
+
+// One explicit gq_app database configuration for selected domain stores.
+func loadGQAppBackendConfig(get configGetter, backendKey, sourceKey, purpose string) (uploadMetadataConfig, error) {
 	var cfg uploadMetadataConfig
-	raw, ok := mcpDatabaseScalar(get(uploadMetadataBackendKey))
+	raw, ok := mcpDatabaseScalar(get(backendKey))
 	if !ok {
-		return cfg, errors.New(uploadMetadataBackendKey + " must be a string")
+		return cfg, errors.New(backendKey + " must be a string")
 	}
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "mongo":
@@ -39,7 +44,7 @@ func loadUploadMetadataConfig(get configGetter) (uploadMetadataConfig, error) {
 	case uploadMetadataPostgresBackend:
 		cfg.postgres = true
 	default:
-		return cfg, errors.New(uploadMetadataBackendKey + " must be mongo or postgres")
+		return cfg, errors.New(backendKey + " must be mongo or postgres")
 	}
 	vals := map[string]string{}
 	for _, name := range []string{gqAppAddrField, "db", gqAppUserField, gqAppPasswordField, "port", "sslmode"} {
@@ -54,7 +59,7 @@ func loadUploadMetadataConfig(get configGetter) (uploadMetadataConfig, error) {
 	}
 	for _, name := range []string{gqAppAddrField, "db", gqAppUserField, "sslmode"} {
 		if vals[name] == "" {
-			return uploadMetadataConfig{}, errors.New(gqAppConfigPrefix + "." + name + " required for PostgreSQL upload metadata")
+			return uploadMetadataConfig{}, errors.New(gqAppConfigPrefix + "." + name + " required for PostgreSQL " + purpose)
 		}
 	}
 	switch vals["sslmode"] {
@@ -70,9 +75,9 @@ func loadUploadMetadataConfig(get configGetter) (uploadMetadataConfig, error) {
 		}
 		port = n
 	}
-	source, ok := mcpDatabaseScalar(get("settings.db.telegram.db"))
+	source, ok := mcpDatabaseScalar(get(sourceKey))
 	if !ok || strings.TrimSpace(source) == "" {
-		return uploadMetadataConfig{}, errors.New("settings.db.telegram.db required for upload metadata source seal")
+		return uploadMetadataConfig{}, errors.New(sourceKey + " required for " + purpose + " source seal")
 	}
 	host := strings.TrimPrefix(strings.TrimSuffix(vals[gqAppAddrField], "]"), "[")
 	u := url.URL{Scheme: uploadMetadataPostgresBackend, Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: "/" + vals["db"], RawPath: "/" + url.PathEscape(vals["db"]), User: url.UserPassword(vals[gqAppUserField], vals[gqAppPasswordField])}
