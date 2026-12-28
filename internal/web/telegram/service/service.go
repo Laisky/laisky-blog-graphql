@@ -45,6 +45,7 @@ type Telegram struct {
 	stop        chan struct{}
 	bot         *tb.Bot
 	alertClient *http.Client
+	alertDedup  AlertDedupStore
 	userStats   *sync.Map
 
 	monitorDao      *dao.Monitor

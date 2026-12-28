@@ -1,0 +1,61 @@
+name: telegram-alert-postgres-contract
+
+# Both alert features use the existing PostgreSQL pool; MongoDB here is only
+# the legacy subscription/authentication fixture. No deployment or credentials.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-alert-postgres-contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+      mongodb:
+        image: mongo:6.0.28
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      ALERT_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/postgres?sslmode=disable
+      MONGO_QUERY_TEST_URI: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Native alert contracts with race detector
+        run: |
+          set -o pipefail
+          go test -race -count=1 -timeout 8m -v ./internal/web \
+            -run '^Test(PostgresAlertDedupAtomicLease|PostgresSemanticAlertDedupEndToEnd|PostgresAlertJournalCursor|PostgresScopedAlertJournalEndToEnd|PostgresScopedAlertJournalCoexistsWithDedup|MongoCloudMonitoringWebhookEndToEnd)$' | tee alert-native.log
+          grep -q -- '--- PASS: TestMongoCloudMonitoringWebhookEndToEnd' alert-native.log
+          if test -f internal/web/alert_semantic_dedup_postgres_test.go; then
+            grep -q -- '--- PASS: TestPostgresAlertDedupAtomicLease' alert-native.log
+            grep -q -- '--- PASS: TestPostgresSemanticAlertDedupEndToEnd' alert-native.log
+          fi
+          if test -f internal/web/alert_journal_postgres_test.go; then
+            grep -q -- '--- PASS: TestPostgresAlertJournalCursor' alert-native.log
+            grep -q -- '--- PASS: TestPostgresScopedAlertJournalEndToEnd' alert-native.log
+            if test -f internal/web/alert_semantic_dedup_postgres_test.go; then
+              grep -q -- '--- PASS: TestPostgresScopedAlertJournalCoexistsWithDedup' alert-native.log
+            fi
+          fi

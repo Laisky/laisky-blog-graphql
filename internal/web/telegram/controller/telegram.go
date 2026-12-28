@@ -54,6 +54,7 @@ type MutationResolver struct {
 	// credentials is the alert credential directory, nil without a service. The
 	// Cloud Monitoring webhook built by CloudMonitoringWebhook shares it.
 	credentials *alertCredentialDirectory
+	dedup       service.AlertDedupStore
 }
 
 // NewQueryResolver new query resolver
@@ -69,6 +70,9 @@ func NewMutationResolver(svc service.Interface) *MutationResolver {
 	r := &MutationResolver{svc: presentService(svc)}
 	if r.svc != nil {
 		r.credentials = newAlertCredentialDirectory(r.svc.LoadAlertCredentials, maxMirroredAlertCredentials, alertCredentialRefreshInterval)
+		if optional, ok := r.svc.(optionalAlertDedup); ok {
+			r.dedup = optional.AlertDedupStore()
+		}
 	}
 	return r
 }
@@ -265,7 +269,11 @@ func (r *MutationResolver) TelegramMonitorAlert(ctx context.Context, typeArg, to
 	if err != nil {
 		return nil, err
 	}
-	return r.deliverAuthorizedAlert(ctx, alert, complete)
+	fingerprint := ""
+	if r.dedup != nil {
+		fingerprint = semanticAlertFingerprint(msg)
+	}
+	return r.deliverAuthorizedAlert(ctx, alert, complete, fingerprint)
 }
 
 // composeAlert prefixes msg with the alert type header and returns an error when
@@ -301,10 +309,10 @@ func admitAlert(ctx context.Context, alertType string) error {
 	return nil
 }
 
-// deliverAuthorizedAlert sends complete once to each distinct subscriber of an
-// alert that the caller already authenticated, and returns an *AlertFanoutError
-// unless every send was acknowledged.
-func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *model.AlertTypes, complete string) (*model.AlertTypes, error) {
+// deliverAuthorizedAlert sends or legitimately suppresses each distinct subscriber
+// of an authenticated alert, and reports an *AlertFanoutError unless every
+// recipient was acknowledged or had an existing confirmed hourly window.
+func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *model.AlertTypes, complete, fingerprint string) (*model.AlertTypes, error) {
 	logger := gmw.GetLogger(ctx).Named("telegram_monitor_alert")
 	users, err := r.svc.LoadUsersByAlertType(ctx, alert)
 	if err != nil {
@@ -327,22 +335,31 @@ func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *mo
 	}
 	logger.Debug("send complete telegram alert", zap.Int("subscribers", len(recipients)), zap.Int("payload_bytes", len(complete)))
 	outcome := &AlertFanoutError{Total: len(recipients)}
+	budget := newAlertDedupBudget()
 	for _, uid := range recipients {
 		if ctx.Err() != nil {
 			outcome.cause = ctx.Err()
 			break
 		}
-		outcome.Attempted++
-		err = r.svc.SendAlertToUser(ctx, uid, complete)
-		if err == nil {
-			outcome.Accepted++
-		} else {
-			var delivery *service.AlertDeliveryError
-			if errors.As(err, &delivery) && !delivery.Unconfirmed {
-				outcome.Rejected++
-				outcome.RetryAfterSeconds = max(outcome.RetryAfterSeconds, delivery.RetryAfterSeconds)
+		result, sendErr := r.deliverAlertRecipient(ctx, alert, uid, complete, fingerprint, budget)
+		switch result {
+		case alertRecipientSuppressed:
+			outcome.Suppressed++
+		case alertRecipientPending:
+			outcome.Pending++
+			outcome.RetryAfterSeconds = max(outcome.RetryAfterSeconds, 1)
+		default:
+			outcome.Attempted++
+			if sendErr == nil {
+				outcome.Accepted++
 			} else {
-				outcome.Unconfirmed++
+				var delivery *service.AlertDeliveryError
+				if errors.As(sendErr, &delivery) && !delivery.Unconfirmed {
+					outcome.Rejected++
+					outcome.RetryAfterSeconds = max(outcome.RetryAfterSeconds, delivery.RetryAfterSeconds)
+				} else {
+					outcome.Unconfirmed++
+				}
 			}
 		}
 		if ctx.Err() != nil {
@@ -350,8 +367,8 @@ func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *mo
 			break
 		}
 	}
-	outcome.Unattempted = outcome.Total - outcome.Attempted
-	if outcome.Accepted != outcome.Total {
+	outcome.Unattempted = outcome.Total - outcome.Attempted - outcome.Suppressed - outcome.Pending
+	if outcome.Accepted+outcome.Suppressed != outcome.Total {
 		return alert, errors.WithStack(outcome)
 	}
 	return alert, nil
