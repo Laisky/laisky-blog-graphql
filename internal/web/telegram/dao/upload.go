@@ -39,9 +39,11 @@ type arweaveUploader interface {
 
 // Upload db
 type Upload struct {
-	db    mongo.DB
-	ar    arweaveUploader
-	minio *minio.Client
+	db             mongo.DB
+	ar             arweaveUploader
+	minio          *minio.Client
+	metadataWriter UploadMetadataWriter
+	metadataGate   uploadMetadataGate
 }
 
 // NewUpload create new DB
@@ -50,9 +52,16 @@ func NewUpload(
 	ar *arweave.Ardrive,
 	minio *minio.Client,
 ) *Upload {
+	return NewUploadWithMetadata(db, ar, minio, nil)
+}
+
+// NewUploadWithMetadata selects a receipt writer for the lifetime of this DAO.
+// Nil keeps the existing MongoDB writes. All other upload operations are unchanged.
+func NewUploadWithMetadata(db mongo.DB, ar *arweave.Ardrive, minio *minio.Client, writer UploadMetadataWriter) *Upload {
 	upload := &Upload{
-		db:    db,
-		minio: minio,
+		db:             db,
+		minio:          minio,
+		metadataWriter: writer,
 	}
 	// A nil *Ardrive stored in the interface would not compare equal to nil.
 	if ar != nil {
@@ -145,6 +154,16 @@ func (d *Upload) OneapiBilling(ctx context.Context, apikey string, size int64) e
 func (d *Upload) UploadFileWithTelegramUID(ctx context.Context,
 	uid int64, cnt []byte, contentType string) (fileID string, err error) {
 	logger := gmw.GetLogger(ctx)
+	release, err := d.metadataGate.enter()
+	if err != nil {
+		return fileID, err
+	}
+	detached := false
+	defer func() {
+		if !detached {
+			release()
+		}
+	}()
 
 	user, err := d.GetUser(ctx, uid)
 	if err != nil {
@@ -158,17 +177,20 @@ func (d *Upload) UploadFileWithTelegramUID(ctx context.Context,
 	}
 
 	// Snapshot metadata before launching work that outlives the request.
-	fileInfo := bson.M{
-		fieldCreatedAt:   time.Now(),
-		"file_id":        fileID,
-		"file_size":      len(cnt),
-		fieldTelegramUid: uid,
-	}
-	go func() { //nolint:gosec,contextcheck // G118: goroutine intentionally outlives request to persist file metadata
+	metadata := UploadFileMetadata{CreatedAt: time.Now(), FileID: fileID, Size: len(cnt), TelegramUID: uid}
+	detached = true
+	go func() { //nolint:gosec,contextcheck // receipt intentionally outlives request
+		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-
-		if _, insertErr := d.db.GetCol(colUploadFiles).InsertOne(ctx, fileInfo); insertErr != nil {
+		var insertErr error
+		if d.metadataWriter != nil {
+			insertErr = d.metadataWriter.Append(ctx, metadata)
+		} else {
+			_, insertErr = d.db.GetCol(colUploadFiles).InsertOne(ctx, metadata.mongoDocument())
+		}
+		if insertErr != nil {
+			d.metadataGate.failures.Add(1)
 			logger.Error("save uploaded arweave file info", zap.Error(insertErr))
 		}
 	}()

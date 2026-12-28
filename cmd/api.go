@@ -243,10 +243,38 @@ func runAPI(ctx context.Context) error {
 			botToken = os.Getenv("TELEGRAM_BOT_TOKEN")
 		}
 
+		uploadCfg, cfgErr := loadUploadMetadataConfig(gconfig.S.Get)
+		if cfgErr != nil {
+			return errors.Wrap(cfgErr, "load upload metadata configuration")
+		}
+		uploadStore, storeErr := openUploadMetadata(ctx, uploadCfg)
+		if storeErr != nil {
+			return errors.Wrap(storeErr, "initialize selected upload metadata store")
+		}
+		var receiptWriter telegramDao.UploadMetadataWriter
+		if uploadStore != nil {
+			receiptWriter = uploadStore
+		}
+		uploadDAO := telegramDao.NewUploadWithMetadata(telegramDB, arweaveClient, minioCli, receiptWriter)
+		defer func() {
+			// Accepted paid uploads and receipt workers may outlive cancellation.
+			// Failures or timeout are a cutover blocker; do not report successful drain.
+			drainCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			failures, drainErr := uploadDAO.DrainUploadMetadata(drainCtx)
+			if drainErr != nil || failures != 0 {
+				logger.Error("Telegram upload metadata drain incomplete", zap.Uint64("metadata_failures", failures), zap.Error(drainErr))
+			} else {
+				logger.Info("Telegram upload metadata drained")
+			}
+			if uploadStore != nil {
+				uploadStore.Close()
+			}
+		}()
 		args.TelegramSvc, err = telegramSvc.New(ctx,
 			telegramDao.NewMonitor(monitorDB),
 			telegramDao.NewTelegram(telegramDB),
-			telegramDao.NewUpload(telegramDB, arweaveClient, minioCli),
+			uploadDAO,
 			telegramDao.NewAskUserToken(monitorDB),
 			botToken,
 			gconfig.Shared.GetString("settings.telegram.api"),
