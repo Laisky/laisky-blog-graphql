@@ -53,6 +53,8 @@ type Telegram struct {
 	UploadDao       *dao.Upload
 	askUserTokenDao *dao.AskUserToken
 
+	alertJournal *AlertJournal
+
 	askUserService  *askuser.Service
 	askUserRequests *sync.Map // map[int]uuid.UUID (MessageID -> RequestID)
 	askUserSessions *sync.Map // map[int64]*askUserSession (Telegram UID -> session)

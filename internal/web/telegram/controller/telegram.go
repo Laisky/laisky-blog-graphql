@@ -333,6 +333,7 @@ func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *mo
 	if len(recipients) == 0 {
 		return alert, errors.New("telegram alert has no subscribers; nothing was sent")
 	}
+	r.recordAlertJournal(ctx, alert, recipients, complete)
 	logger.Debug("send complete telegram alert", zap.Int("subscribers", len(recipients)), zap.Int("payload_bytes", len(complete)))
 	outcome := &AlertFanoutError{Total: len(recipients)}
 	budget := newAlertDedupBudget()

@@ -19,6 +19,7 @@ import (
 	"github.com/Laisky/zap"
 	"golang.org/x/time/rate"
 
+	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/alertjournal"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/model"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
 )
@@ -383,6 +384,13 @@ func (h *CloudMonitoringWebhook) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+
+	incidentID := ""
+	if cloudMonitoringIncidentIDPattern.MatchString(incident.IncidentID) {
+		incidentID = incident.IncidentID
+	}
+	event, stableID := alertjournal.CloudEvent(complete, incidentID, incident.stateLabel(), incident.Severity)
+	ctx = context.WithValue(ctx, journalContextKey{}, journalProjection{event: event, stableID: stableID})
 
 	deliverCtx, cancel := context.WithTimeout(ctx, h.deliveryTimeout)
 	defer cancel()
