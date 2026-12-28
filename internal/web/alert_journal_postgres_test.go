@@ -169,7 +169,7 @@ func TestPostgresAlertJournalCursor(t *testing.T) {
 // TestPostgresScopedAlertJournalEndToEnd drives real GraphQL and GCP ingress,
 // real legacy subscriber DAO, real PostgreSQL and the mounted authenticated
 // read endpoint. Only one-api authority and Telegram network are loopback.
-func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) { testScopedAlertJournal(t, false) }
+func TestPostgresScopedAlertJournalEndToEnd(t *testing.T) { testScopedAlertJournal(t, false, false) }
 
 // TestPostgresScopedAlertJournalCoexistsWithDedup remains source-compatible
 // when notification deduplication is not yet released. Once both are present,
@@ -181,10 +181,18 @@ func TestPostgresScopedAlertJournalCoexistsWithDedup(t *testing.T) {
 	}); !ok {
 		t.Skip("independent notification dedup feature not present")
 	}
-	testScopedAlertJournal(t, true)
+	testScopedAlertJournal(t, true, false)
 }
 
-func testScopedAlertJournal(t *testing.T, enableDedup bool) {
+// TestPostgresScopedAlertJournalSelectedMonitor runs real GraphQL/GCP ingress,
+// dedup and journal reader against one selected PostgreSQL monitor authority.
+func TestPostgresScopedAlertJournalSelectedMonitor(t *testing.T) {
+	if os.Getenv("GQ_MONITOR_TEST_FIXTURE") != "owned-synthetic" {
+		t.Skip("owned monitor fixture required")
+	}
+	testScopedAlertJournal(t, true, true)
+}
+func testScopedAlertJournal(t *testing.T, enableDedup, selectedPostgres bool) {
 	setupGinTestMode()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -204,16 +212,63 @@ func testScopedAlertJournal(t *testing.T, enableDedup bool) {
 	gconfig.Shared.Set("settings.telegram.alert_journal.alert_id", alertID.Hex())
 	gconfig.Shared.Set("settings.telegram.alert_journal.owner_uid", 101)
 	gconfig.Shared.Set("settings.telegram.alert_journal.reader_key_hash", derived.APIKeyHash)
-	_, err = db.Collection("alert_types").InsertMany(ctx, []any{bson.M{"_id": alertID, "name": receiverAlertType, "push_token": receiverAlertToken}, bson.M{"_id": otherID, "name": "other_alert", "push_token": "other-token"}})
+	ts := time.Now().Truncate(time.Millisecond)
+	_, err = db.Collection("alert_types").InsertMany(ctx, []any{bson.M{"_id": alertID, "name": receiverAlertType, "push_token": receiverAlertToken, "join_key": "abcdef", "created_at": ts, "modified_at": ts}, bson.M{"_id": otherID, "name": "other_alert", "push_token": "other-token", "join_key": "abcdef", "created_at": ts, "modified_at": ts}})
 	require.NoError(t, err)
-	_, err = db.Collection("users").InsertMany(ctx, []any{bson.M{"_id": firstID, "uid": 101}, bson.M{"_id": secondID, "uid": 102}})
+	_, err = db.Collection("users").InsertMany(ctx, []any{bson.M{"_id": firstID, "uid": 101, "name": "first", "created_at": ts, "modified_at": ts}, bson.M{"_id": secondID, "uid": 102, "name": "second", "created_at": ts, "modified_at": ts}})
 	require.NoError(t, err)
-	_, err = db.Collection("user_alert_relations").InsertMany(ctx, []any{bson.M{"alert_id": alertID, "user_id": firstID}, bson.M{"alert_id": alertID, "user_id": secondID}, bson.M{"alert_id": otherID, "user_id": secondID}})
+	_, err = db.Collection("user_alert_relations").InsertMany(ctx, []any{bson.M{"alert_id": alertID, "user_id": firstID, "created_at": ts, "modified_at": ts}, bson.M{"alert_id": alertID, "user_id": secondID, "created_at": ts, "modified_at": ts}, bson.M{"alert_id": otherID, "user_id": secondID, "created_at": ts, "modified_at": ts}})
 	require.NoError(t, err)
 	bot := &receiverBot{failures: map[string]string{}}
 	endpoint := httptest.NewServer(bot)
 	t.Cleanup(endpoint.Close)
-	svc, err := telegramSvc.New(ctx, telegramDao.NewMonitor(ssoMongoDB{db}), nil, nil, nil, receiverAlertToken, endpoint.URL)
+	selected := telegramDao.NewMonitor(ssoMongoDB{db})
+	if selectedPostgres {
+		require.NoError(t, selected.EnsureIndexes(ctx))
+		postgresDSN := os.Getenv("ALERT_TEST_POSTGRES_DSN")
+		parsed, e := pgxpool.ParseConfig(postgresDSN)
+		require.NoError(t, e)
+		require.Equal(t, "127.0.0.1", parsed.ConnConfig.Host)
+		require.Equal(t, "journal_fixture", parsed.ConnConfig.Database)
+		require.Equal(t, "fixture", parsed.ConnConfig.User)
+		verifyDSN := func(key, user string) string {
+			dsn := os.Getenv(key)
+			cfg, e := pgxpool.ParseConfig(dsn)
+			require.NoError(t, e)
+			require.Equal(t, "127.0.0.1", cfg.ConnConfig.Host)
+			require.Equal(t, "journal_fixture", cfg.ConnConfig.Database)
+			require.Equal(t, user, cfg.ConnConfig.User)
+			return dsn
+		}
+		schema, e := telegramDao.OpenPostgresMonitor(ctx, verifyDSN("GQ_MONITOR_TEST_JOURNAL_SCHEMA_DSN", "fixture_schema"))
+		require.NoError(t, e)
+		defer schema.Close()
+		require.NoError(t, schema.PrepareSchema(ctx))
+		admin, e := pgxpool.New(ctx, postgresDSN)
+		require.NoError(t, e)
+		defer admin.Close()
+		_, e = admin.Exec(ctx, `GRANT USAGE ON SCHEMA monitor TO fixture_import,fixture_runtime;
+ GRANT SELECT,INSERT ON monitor.alert_types,monitor.users,monitor.user_alert_relations,monitor.migration_seal TO fixture_import;
+ GRANT USAGE ON ALL SEQUENCES IN SCHEMA monitor TO fixture_import,fixture_runtime;
+ GRANT SELECT,INSERT ON monitor.alert_types,monitor.users,monitor.user_alert_relations TO fixture_runtime;
+ GRANT UPDATE(push_token,join_key, modified_at, payload_bson) ON monitor.alert_types TO fixture_runtime;
+ GRANT DELETE ON monitor.user_alert_relations TO fixture_runtime;
+ GRANT SELECT(singleton,schema_version,source_db) ON monitor.migration_seal TO fixture_runtime;`)
+		require.NoError(t, e)
+		importer, e := telegramDao.OpenPostgresMonitor(ctx, verifyDSN("GQ_MONITOR_TEST_JOURNAL_IMPORT_DSN", "fixture_import"))
+		require.NoError(t, e)
+		defer importer.Close()
+		snap, e := importer.Reconcile(ctx, db, time.Now().Add(time.Minute), true)
+		require.NoError(t, e)
+		require.EqualValues(t, 7, snap.Count)
+		runtime, e := telegramDao.OpenPostgresMonitor(ctx, verifyDSN("GQ_MONITOR_TEST_JOURNAL_RUNTIME_DSN", "fixture_runtime"))
+		require.NoError(t, e)
+		defer runtime.Close()
+		require.NoError(t, runtime.CheckSeal(ctx, db.Name()))
+		selected, e = telegramDao.NewPostgresMonitor(runtime)
+		require.NoError(t, e)
+	}
+	svc, err := telegramSvc.New(ctx, selected, nil, nil, nil, receiverAlertToken, endpoint.URL)
 	require.NoError(t, err)
 	svc.ConfigureAlertJournal(ctx, pool)
 	if enableDedup {
@@ -373,7 +428,17 @@ func testScopedAlertJournal(t *testing.T, enableDedup bool) {
 	read(reader, "", 401)
 	revoked.Store(false)
 	read(reader, "", 200)
-	_, err = db.Collection("user_alert_relations").DeleteOne(ctx, bson.M{"alert_id": alertID, "user_id": firstID})
-	require.NoError(t, err)
+	require.NoError(t, selected.RemoveUAR(ctx, 101, receiverAlertType))
 	read(reader, "", 403)
+	if selectedPostgres {
+		// Unchanged Mongo subscription must not reauthorize after selected PG removal.
+		count, e := db.Collection("user_alert_relations").CountDocuments(ctx, bson.M{"alert_id": alertID, "user_id": firstID})
+		require.NoError(t, e)
+		require.EqualValues(t, 1, count)
+		alert, e := selected.ValidateTokenForAlertType(ctx, receiverAlertToken, receiverAlertType)
+		require.NoError(t, e)
+		require.NoError(t, selected.RefreshAlertTokenAndKey(ctx, alert))
+		require.NotEmpty(t, harness.call(t, receiverAlertToken, "old credential").Errors)
+		require.Empty(t, harness.call(t, alert.PushToken, "new credential").Errors)
+	}
 }

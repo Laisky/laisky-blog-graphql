@@ -101,7 +101,7 @@ type uploadReceiptRow struct {
 	Raw       []byte
 }
 
-func exactUploadInteger(v bson.RawValue) (int64, bool) {
+func exactBSONInteger(v bson.RawValue) (int64, bool) {
 	if n, ok := v.Int32OK(); ok {
 		return int64(n), true
 	}
@@ -147,11 +147,11 @@ func decodeUploadReceipt(raw bson.Raw) (uploadReceiptRow, error) {
 	if !ok || !utf8.ValidString(fileID) || strings.ContainsRune(fileID, 0) {
 		return row, errors.New("invalid upload receipt file ID")
 	}
-	size, ok := exactUploadInteger(raw.Lookup(uploadReceiptSize))
+	size, ok := exactBSONInteger(raw.Lookup(uploadReceiptSize))
 	if !ok {
 		return row, errors.New("invalid upload receipt size")
 	}
-	uid, ok := exactUploadInteger(raw.Lookup(fieldTelegramUid))
+	uid, ok := exactBSONInteger(raw.Lookup(fieldTelegramUid))
 	if !ok {
 		return row, errors.New("invalid upload receipt UID")
 	}

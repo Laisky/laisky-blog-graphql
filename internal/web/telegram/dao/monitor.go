@@ -12,7 +12,6 @@ import (
 	"github.com/Laisky/zap"
 	"go.mongodb.org/mongo-driver/bson"
 	mongoLib "go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 	tb "gopkg.in/telebot.v3"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dto"
@@ -72,11 +71,12 @@ func AlertCredentialChanges() uint64 {
 // Monitor db
 type Monitor struct {
 	db mongo.DB
+	pg *PostgresMonitor
 }
 
 // NewMonitor create new DB
 func NewMonitor(db mongo.DB) *Monitor {
-	return &Monitor{db}
+	return &Monitor{db: db}
 }
 
 func (d *Monitor) GetAlertTypesCol() *mongoLib.Collection {
@@ -96,24 +96,21 @@ func (d *Monitor) CreateOrGetUser(ctx context.Context, user *tb.User) (u *model.
 	if err != nil {
 		return nil, errors.Wrap(err, "sanitize user name")
 	}
-	info, err := d.GetUsersCol().UpdateOne(ctx,
-		bson.M{fieldUid: user.ID},
-		bson.M{mongoSetOnInsert: bson.M{
+	info, err := d.upsertMonitor(ctx, usersColName,
+		monitorUID(user.ID),
+		bson.M{
 			fieldCreatedAt:  utils.Clock.GetUTCNow(),
 			fieldModifiedAt: utils.Clock.GetUTCNow(),
 			fieldName:       name,
 			fieldUid:        user.ID,
-		}},
-		options.Update().SetUpsert(true),
+		},
 	)
 	if err != nil {
 		return nil, errors.Wrap(err, "upsert user docu")
 	}
 
 	u = new(model.MonitorUsers)
-	if err = d.GetUsersCol().FindOne(ctx, bson.M{
-		fieldUid: user.ID,
-	}).Decode(u); err != nil {
+	if err = d.monitorFirst(ctx, usersColName, monitorUID(user.ID)).Decode(u); err != nil {
 		return nil, errors.Wrap(err, "load users")
 	}
 
@@ -140,16 +137,15 @@ func (d *Monitor) CreateAlertType(ctx context.Context, name string) (at *model.A
 		return nil, errors.Wrap(err, "sanitize alert name")
 	}
 	// check if exists
-	info, err := d.GetAlertTypesCol().UpdateOne(ctx,
-		bson.M{fieldName: name},
-		bson.M{mongoSetOnInsert: bson.M{
-			fieldName:       name,
-			fieldPushToken:  generatePushToken(),
-			"join_key":      generateJoinKey(),
-			fieldCreatedAt:  utils.Clock.GetUTCNow(),
-			fieldModifiedAt: utils.Clock.GetUTCNow(),
-		}},
-		options.Update().SetUpsert(true),
+	info, err := d.upsertMonitor(ctx, alertTypeColName,
+		monitorName(name),
+		bson.M{
+			fieldName:           name,
+			fieldPushToken:      generatePushToken(),
+			monitorJoinKeyField: generateJoinKey(),
+			fieldCreatedAt:      utils.Clock.GetUTCNow(),
+			fieldModifiedAt:     utils.Clock.GetUTCNow(),
+		},
 	)
 	if err != nil {
 		// The upsert may still have inserted the alert type.
@@ -162,9 +158,7 @@ func (d *Monitor) CreateAlertType(ctx context.Context, name string) (at *model.A
 	alertCredentialChanges.Add(1)
 
 	at = new(model.AlertTypes)
-	if err = d.GetAlertTypesCol().FindOne(ctx, bson.M{
-		fieldName: name,
-	}).Decode(at); err != nil {
+	if err = d.monitorFirst(ctx, alertTypeColName, monitorName(name)).Decode(at); err != nil {
 		return nil, errors.Wrap(err, "load alert_types")
 	}
 	if info.MatchedCount == 0 {
@@ -180,16 +174,14 @@ func (d *Monitor) CreateOrGetUserAlertRelations(ctx context.Context, user *model
 	alert *model.AlertTypes) (
 	uar *model.UserAlertRelations,
 	err error) {
-	info, err := d.GetUserAlertRelationsCol().UpdateOne(ctx,
-		bson.M{fieldUserId: user.ID, fieldAlertId: alert.ID},
+	info, err := d.upsertMonitor(ctx, userAlertRelationColName,
+		monitorPair(user.ID, alert.ID),
 		bson.M{
-			mongoSetOnInsert: bson.M{
-				fieldUserId:     user.ID,
-				fieldAlertId:    alert.ID,
-				fieldCreatedAt:  utils.Clock.GetUTCNow(),
-				fieldModifiedAt: utils.Clock.GetUTCNow(),
-			}},
-		options.Update().SetUpsert(true),
+			fieldUserId:     user.ID,
+			fieldAlertId:    alert.ID,
+			fieldCreatedAt:  utils.Clock.GetUTCNow(),
+			fieldModifiedAt: utils.Clock.GetUTCNow(),
+		},
 	)
 	if err != nil {
 		return nil, errors.Wrap(err, "upsert user_alert_relations docu")
@@ -199,10 +191,7 @@ func (d *Monitor) CreateOrGetUserAlertRelations(ctx context.Context, user *model
 	// }
 
 	uar = new(model.UserAlertRelations)
-	if err = d.GetUserAlertRelationsCol().FindOne(ctx, bson.M{
-		fieldUserId:  user.ID,
-		fieldAlertId: alert.ID,
-	}).Decode(uar); err != nil {
+	if err = d.monitorFirst(ctx, userAlertRelationColName, monitorPair(user.ID, alert.ID)).Decode(uar); err != nil {
 		return nil, errors.Wrap(err, "load user_alert_relations docu")
 	}
 	if info.MatchedCount == 0 {
@@ -227,14 +216,13 @@ func (d *Monitor) LoadUsers(ctx context.Context, cfg *dto.QueryCfg) (users []*mo
 		zap.Int("size", cfg.Size))
 
 	users = []*model.MonitorUsers{}
-	filter := bson.M{}
+	filter := monitorSelector{}
 	if cfg.Name != "" {
-		filter[fieldName] = cfg.Name
+		filter = monitorName(cfg.Name)
 	}
-	cur, err := d.GetUsersCol().Find(ctx,
+	cur, err := d.monitorFind(ctx, usersColName,
 		filter,
-		options.Find().SetSkip(int64(cfg.Page*cfg.Size)),
-		options.Find().SetLimit(int64(cfg.Size)),
+		monitorRead{skip: int64(cfg.Page * cfg.Size), limit: int64(cfg.Size)},
 	)
 	if err != nil {
 		return nil, errors.Wrap(err, "find users from db")
@@ -258,14 +246,13 @@ func (d *Monitor) LoadAlertTypes(ctx context.Context, cfg *dto.QueryCfg) (alerts
 		zap.Int("size", cfg.Size))
 
 	alerts = []*model.AlertTypes{}
-	filter := bson.M{}
+	filter := monitorSelector{}
 	if cfg.Name != "" {
-		filter[fieldName] = cfg.Name
+		filter = monitorName(cfg.Name)
 	}
-	cur, err := d.GetAlertTypesCol().Find(ctx,
+	cur, err := d.monitorFind(ctx, alertTypeColName,
 		filter,
-		options.Find().SetSkip(int64(cfg.Page*cfg.Size)),
-		options.Find().SetLimit(int64(cfg.Size)),
+		monitorRead{skip: int64(cfg.Page * cfg.Size), limit: int64(cfg.Size)},
 	)
 	if err != nil {
 		return nil, errors.Wrap(err, "find alert_types from db")
@@ -285,10 +272,26 @@ func (d *Monitor) LoadAlertTypesByUser(ctx context.Context, u *model.MonitorUser
 		zap.String("username", u.Name))
 
 	alerts = []*model.AlertTypes{}
-	iter, err := d.GetUserAlertRelationsCol().Find(ctx,
-		bson.M{
-			fieldUserId: u.ID,
-		})
+	if d.pg != nil {
+		records, e := d.pg.related(ctx, monitorUser(u.ID))
+		if e != nil {
+			return nil, e
+		}
+		for _, record := range records {
+			if record.raw == nil {
+				logger.Warn("can not find alert_types by user_alert_relations", zap.String("user_alert_relation_id", record.relation.Hex()))
+				continue
+			}
+			alert := new(model.AlertTypes)
+			if e = bson.Unmarshal(record.raw, alert); e != nil {
+				return nil, errors.New("decode monitor alert failed")
+			}
+			alerts = append(alerts, alert)
+		}
+		return alerts, nil
+	}
+	iter, err := d.monitorFind(ctx, userAlertRelationColName,
+		monitorUser(u.ID))
 	if err != nil {
 		return nil, errors.Wrap(err, "find alerts")
 	}
@@ -300,8 +303,7 @@ func (d *Monitor) LoadAlertTypesByUser(ctx context.Context, u *model.MonitorUser
 		}
 
 		alert := new(model.AlertTypes)
-		if err = d.GetAlertTypesCol().
-			FindOne(ctx, bson.D{{Key: fieldDocumentID, Value: uar.AlertMongoID}}).
+		if err = d.monitorFirst(ctx, alertTypeColName, monitorObjectID(uar.AlertMongoID)).
 			Decode(alert); mongo.NotFound(err) {
 			logger.Warn("can not find alert_types by user_alert_relations",
 				zap.String("user_alert_relation_id", uar.ID.Hex()))
@@ -321,10 +323,26 @@ func (d *Monitor) LoadUsersByAlertType(ctx context.Context, a *model.AlertTypes)
 		zap.String("alert_type", a.ID.Hex()))
 
 	users = []*model.MonitorUsers{}
-	iter, err := d.GetUserAlertRelationsCol().Find(ctx,
-		bson.M{
-			fieldAlertId: a.ID,
-		})
+	if d.pg != nil {
+		records, e := d.pg.related(ctx, monitorAlert(a.ID))
+		if e != nil {
+			return nil, e
+		}
+		for _, record := range records {
+			if record.raw == nil {
+				logger.Warn("can not find user by user_alert_relations", zap.String("user_alert_relation_id", record.relation.Hex()))
+				continue
+			}
+			user := new(model.MonitorUsers)
+			if e = bson.Unmarshal(record.raw, user); e != nil {
+				return nil, errors.New("decode monitor user failed")
+			}
+			users = append(users, user)
+		}
+		return users, nil
+	}
+	iter, err := d.monitorFind(ctx, userAlertRelationColName,
+		monitorAlert(a.ID))
 	if err != nil {
 		return nil, errors.Wrap(err, "find user alert rels")
 	}
@@ -336,7 +354,7 @@ func (d *Monitor) LoadUsersByAlertType(ctx context.Context, a *model.AlertTypes)
 		}
 
 		user := new(model.MonitorUsers)
-		if err = d.GetUsersCol().FindOne(ctx, bson.D{{Key: fieldDocumentID, Value: uar.UserMongoID}}).
+		if err = d.monitorFirst(ctx, usersColName, monitorObjectID(uar.UserMongoID)).
 			Decode(user); mongo.NotFound(err) {
 			logger.Warn("can not find user by user_alert_relations",
 				zap.String("user_alert_relation_id", uar.ID.Hex()))
@@ -362,10 +380,8 @@ func (d *Monitor) ValidateTokenForAlertType(ctx context.Context,
 	logger.Debug("ValidateTokenForAlertType", zap.String("alert_type", alertType))
 
 	alert = new(model.AlertTypes)
-	if err = d.GetAlertTypesCol().FindOne(ctx,
-		bson.M{
-			fieldName: alertType,
-		}).Decode(alert); mongo.NotFound(err) {
+	if err = d.monitorFirst(ctx, alertTypeColName,
+		monitorName(alertType)).Decode(alert); mongo.NotFound(err) {
 		return nil, alertTypeNotFound(alertType, err)
 	} else if err != nil {
 		return nil, errors.Wrapf(err, "load alert_type `%s` from db", alertType)
@@ -387,12 +403,7 @@ func (d *Monitor) LoadAlertCredentials(ctx context.Context, limit int) (alerts [
 	if limit <= 0 {
 		return nil, false, errors.Errorf("alert credential limit must be positive, got %d", limit)
 	}
-	cur, err := d.GetAlertTypesCol().Find(ctx, bson.M{},
-		options.Find().
-			SetProjection(bson.M{fieldDocumentID: 0, fieldName: 1, fieldPushToken: 1}).
-			SetSort(bson.D{{Key: fieldDocumentID, Value: 1}}).
-			SetLimit(int64(limit)+1),
-	)
+	cur, err := d.monitorFind(ctx, alertTypeColName, monitorSelector{}, monitorRead{credentialProjection: true, limit: int64(limit) + 1, byID: true})
 	if err != nil {
 		return nil, false, errors.Wrap(err, "find alert credentials")
 	}
@@ -464,8 +475,7 @@ func (d *Monitor) RegisterUserAlertRelation(ctx context.Context,
 	}
 	logger.Info("RegisterUserAlertRelation", zap.Int(fieldUid, u.UID), zap.String("alert", alertName))
 	alert := new(model.AlertTypes)
-	if err = d.GetAlertTypesCol().
-		FindOne(ctx, bson.M{fieldName: alertName}).
+	if err = d.monitorFirst(ctx, alertTypeColName, monitorName(alertName)).
 		Decode(alert); mongo.NotFound(err) {
 		return nil, errors.Errorf("alert_type not found")
 	} else if err != nil {
@@ -483,10 +493,8 @@ func (d *Monitor) LoadUserByUID(ctx context.Context, telegramUID int) (u *model.
 	logger := gmw.GetLogger(ctx).Named("telegram_monitor_load_user_by_uid")
 	logger.Debug("LoadUserByUID", zap.Int(fieldUid, telegramUID))
 	u = new(model.MonitorUsers)
-	if err = d.GetUsersCol().FindOne(ctx,
-		bson.M{
-			fieldUid: telegramUID,
-		}).
+	if err = d.monitorFirst(ctx, usersColName,
+		monitorUID(telegramUID)).
 		Decode(u); mongo.NotFound(err) {
 		return nil, errors.Errorf(`not found user by uid "%d"`, telegramUID)
 	} else if err != nil {
@@ -503,21 +511,18 @@ func (d *Monitor) IsUserSubAlert(ctx context.Context, uid int, alertName string)
 	}
 	logger.Debug("IsUserSubAlert", zap.Int(fieldUid, uid), zap.String("alert", alertName))
 	alert = new(model.AlertTypes)
-	if err = d.GetAlertTypesCol().FindOne(ctx, bson.M{fieldName: alertName}).Decode(alert); err != nil {
+	if err = d.monitorFirst(ctx, alertTypeColName, monitorName(alertName)).Decode(alert); err != nil {
 		return
 	}
 
 	u := new(model.MonitorUsers)
-	if err = d.GetUsersCol().FindOne(ctx, bson.M{fieldUid: uid}).Decode(u); err != nil {
+	if err = d.monitorFirst(ctx, usersColName, monitorUID(uid)).Decode(u); err != nil {
 		return
 	}
 
 	uar := new(model.UserAlertRelations)
-	if err = d.GetUserAlertRelationsCol().FindOne(ctx,
-		bson.M{
-			fieldUserId:  u.ID,
-			fieldAlertId: alert.ID,
-		}).Decode(uar); err != nil {
+	if err = d.monitorFirst(ctx, userAlertRelationColName,
+		monitorPair(u.ID, alert.ID)).Decode(uar); err != nil {
 		return
 	}
 
@@ -529,16 +534,7 @@ func (d *Monitor) RefreshAlertTokenAndKey(ctx context.Context, alert *model.Aler
 	logger.Info("RefreshAlertTokenAndKey", zap.String("alert", alert.Name))
 	alert.PushToken = generatePushToken()
 	alert.JoinKey = generateJoinKey()
-	_, err = d.GetAlertTypesCol().UpdateOne(ctx,
-		bson.D{{Key: fieldDocumentID, Value: alert.ID}},
-		bson.M{
-			mongoSet: bson.M{
-				fieldPushToken:  alert.PushToken,
-				"join_key":      alert.JoinKey,
-				fieldModifiedAt: utils.Clock.GetUTCNow(),
-			},
-		},
-	)
+	err = d.rotateMonitorAlert(ctx, alert.ID, alert.PushToken, alert.JoinKey, utils.Clock.GetUTCNow())
 	// Counted even after an error, since the update may still have applied.
 	alertCredentialChanges.Add(1)
 	return errors.Wrap(err, "update alert token")
@@ -551,22 +547,18 @@ func (d *Monitor) RemoveUAR(ctx context.Context, uid int, alertName string) (err
 	}
 	logger.Info("remove user_alert_relation", zap.Int(fieldUid, uid), zap.String("alert", alertName))
 	alert := new(model.AlertTypes)
-	if err = d.GetAlertTypesCol().
-		FindOne(ctx, bson.M{fieldName: alertName}).
+	if err = d.monitorFirst(ctx, alertTypeColName, monitorName(alertName)).
 		Decode(alert); err != nil {
 		return
 	}
 
 	u := new(model.MonitorUsers)
-	if err = d.GetUsersCol().FindOne(ctx, bson.M{fieldUid: uid}).Decode(u); err != nil {
+	if err = d.monitorFirst(ctx, usersColName, monitorUID(uid)).Decode(u); err != nil {
 		return
 	}
 
-	_, err = d.GetUserAlertRelationsCol().DeleteMany(ctx,
-		bson.M{
-			fieldUserId:  u.ID,
-			fieldAlertId: alert.ID,
-		})
+	err = d.deleteMonitorRelations(ctx,
+		monitorPair(u.ID, alert.ID))
 
 	return errors.Wrapf(err, "delete user %d alert %s rel", uid, alertName)
 }
