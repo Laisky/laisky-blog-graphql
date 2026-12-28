@@ -6,11 +6,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/Laisky/errors/v2"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/Laisky/errors/v2"
 
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"

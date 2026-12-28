@@ -2,11 +2,12 @@ package cmd
 
 import (
 	"context"
-	"github.com/Laisky/errors/v2"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/Laisky/errors/v2"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dao"
 )

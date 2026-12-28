@@ -5,9 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"github.com/Laisky/errors/v2"
 	"hash"
 	"time"
+
+	"github.com/Laisky/errors/v2"
 
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/bson"

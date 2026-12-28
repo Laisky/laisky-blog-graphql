@@ -2,11 +2,12 @@ package dao
 
 import (
 	"context"
-	"github.com/Laisky/errors/v2"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Laisky/errors/v2"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.mongodb.org/mongo-driver/bson"
