@@ -48,19 +48,59 @@ func dedupFingerprintKey(alert *model.AlertTypes, uid int, fingerprint string) s
 	return hashAlertParts(alertFingerprintVersion, alert.ID.Hex(), strconv.Itoa(uid), fingerprint)
 }
 
+// alertDedupBudget limits cumulative optional database overhead for a complete
+// fanout, not per recipient. Each operation also preserves most of the
+// remaining caller deadline for actual provider delivery.
+type alertDedupBudget struct {
+	remaining time.Duration
+	degraded  bool
+}
+
+func newAlertDedupBudget() *alertDedupBudget {
+	return &alertDedupBudget{remaining: alertDedupStoreTimeout}
+}
+
+func (b *alertDedupBudget) begin(ctx context.Context, detach bool) (context.Context, func(), bool) {
+	if b.degraded || b.remaining <= 0 {
+		return nil, nil, false
+	}
+	timeout := b.remaining
+	if deadline, ok := ctx.Deadline(); ok && ctx.Err() == nil {
+		timeout = min(timeout, max(0, time.Until(deadline)/5))
+	}
+	if timeout <= 0 || (!detach && ctx.Err() != nil) {
+		return nil, nil, false
+	}
+	base := ctx
+	if detach {
+		base = context.WithoutCancel(ctx)
+	}
+	start := time.Now()
+	bounded, cancel := context.WithTimeout(base, timeout)
+	return bounded, func() { cancel(); b.remaining -= time.Since(start) }, true
+}
+
 // deliverAlertRecipient is the only per-recipient semantic admission path. A
 // missing or untrusted fingerprint, optional storage fault or disabled feature
 // retains the ordinary authenticated/rate-limited attempt.
-func (r *MutationResolver) deliverAlertRecipient(ctx context.Context, alert *model.AlertTypes, uid int, complete, fingerprint string) (alertRecipientResult, error) {
+func (r *MutationResolver) deliverAlertRecipient(ctx context.Context, alert *model.AlertTypes, uid int, complete, fingerprint string, budget *alertDedupBudget) (alertRecipientResult, error) {
 	if r.dedup == nil || fingerprint == "" || alert.ID.IsZero() {
 		return alertRecipientAttempted, r.svc.SendAlertToUser(ctx, uid, complete)
 	}
 	key := dedupFingerprintKey(alert, uid, fingerprint)
 	token := uuid.NewString()
-	claimCtx, cancel := context.WithTimeout(ctx, alertDedupStoreTimeout)
+	claimCtx, cancel, allowed := budget.begin(ctx, false)
+	if !allowed {
+		if !budget.degraded {
+			budget.degraded = true
+			logDedupDegraded(ctx)
+		}
+		return alertRecipientAttempted, r.svc.SendAlertToUser(ctx, uid, complete)
+	}
 	decision, err := r.dedup.Claim(claimCtx, key, token)
 	cancel()
 	if err != nil {
+		budget.degraded = true
 		logDedupDegraded(ctx)
 		return alertRecipientAttempted, r.svc.SendAlertToUser(ctx, uid, complete)
 	}
@@ -76,23 +116,30 @@ func (r *MutationResolver) deliverAlertRecipient(ctx context.Context, alert *mod
 		logDedupSummary(ctx)
 		return alertRecipientPending, nil
 	case dao.AlertDedupClaimed:
-		return alertRecipientAttempted, r.deliverClaimedAlert(ctx, uid, complete, key, token)
+		return alertRecipientAttempted, r.deliverClaimedAlert(ctx, uid, complete, key, token, budget)
 	default:
+		budget.degraded = true
 		logDedupDegraded(ctx)
 		return alertRecipientAttempted, r.svc.SendAlertToUser(ctx, uid, complete)
 	}
 }
 
-// deliverClaimedAlert bounds sending well within the Mongo lease. A confirmed
+// deliverClaimedAlert bounds sending well within the PostgreSQL lease. A confirmed
 // provider result is finalized with an independent short context even if the
 // caller disconnects after ACK. A failed state write never resends on this call.
-func (r *MutationResolver) deliverClaimedAlert(ctx context.Context, uid int, complete, key, token string) error {
+func (r *MutationResolver) deliverClaimedAlert(ctx context.Context, uid int, complete, key, token string, budget *alertDedupBudget) error {
 	sendCtx, cancel := context.WithTimeout(ctx, alertDedupSendTimeout)
 	err := r.svc.SendAlertToUser(sendCtx, uid, complete)
 	cancel()
-	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), alertDedupStoreTimeout)
+	finishCtx, finishCancel, allowed := budget.begin(ctx, true)
+	if !allowed {
+		budget.degraded = true
+		logDedupDegraded(ctx)
+		return err
+	}
 	defer finishCancel()
 	if finishErr := r.dedup.Finish(finishCtx, key, token, err == nil); finishErr != nil {
+		budget.degraded = true
 		logDedupDegraded(ctx)
 	}
 	return err

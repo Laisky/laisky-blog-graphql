@@ -148,7 +148,9 @@ unsuppressed fanout is unchanged.
 The versioned fingerprint uses stable service/logger/level/message,
 error family, category, stage, status, operation and target labels from the
 recognized logger envelope. Trace/request/task IDs, timestamps, timings and
-stack diagnostics are not identity. Unknown opaque text, ambiguous envelopes,
+stack diagnostics are not identity. Absolute URL targets use bounded canonical
+HTTP scheme/host/port even when a route label is present; ambiguous URL-only
+targets bypass deduplication. Unknown opaque text, ambiguous envelopes,
 unstructured or oversized error details and unknown Cloud Monitoring incident
 states retain original delivery. Known renderer startup resource exhaustion
 uses a narrow error template; otherwise exact bounded error details distinguish
@@ -162,14 +164,20 @@ or unconfirmed provider attempt never opens a suppression window. Failed
 finalization or a crash may cause a later duplicate rather than silent loss.
 No raw event journal is added: the fixed-size state holds only a hash, lease
 nonce, timestamps, decisions and aggregate counts, with periodic bounded cleanup after
-24 hours of inactivity. Cleanup timing does not define suppression.
+24 hours of inactivity. Cleanup timing does not define suppression. Optional claim/finalization
+share one bounded per-fanout database budget (at most two seconds, and at
+most a fifth of the remaining caller deadline per operation); after any
+storage fault or exhausted budget remaining recipients use ordinary delivery.
 The existing authenticated ingress budgets remain in force even for repeats.
 Low-frequency logs report suppressed/pending/degraded totals without message
 content or subscriber identifiers.
 
 Semantic suppression is enabled by default where the existing settings.db.mcp PostgreSQL pool is configured. To temporarily restore previous behavior, set
 `settings.telegram.semantic_dedup.disabled: true` before starting the service.
-No new database or credential is needed.
+No new database or credential is needed. Native database acceptance is
+run deliberately in an isolated local environment or by manual dispatch
+of the telegram-alert-postgres-contract workflow, consistent with fast-CI
+cadence; ordinary PR updates keep lightweight checks.
 
 References: [PostgreSQL INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html),
 [locking clauses](https://www.postgresql.org/docs/current/sql-select.html),
@@ -308,7 +316,7 @@ Responses carry a status only:
 
 | Status | Meaning | Sender should |
 | --- | --- | --- |
-| 204 | Every subscriber's send was acknowledged | Stop |
+| 204 | Every subscriber has a fresh acknowledgement or an active acknowledgement for the same semantic incident | Stop |
 | 400 | Invalid `env`, unreadable body, invalid JSON, a timestamp outside the forms above, or no `incident` | Stop; a retry cannot help |
 | 401 | Missing or refused credentials, with a `WWW-Authenticate` challenge | Send credentials; Monitoring needs this first response |
 | 413 | Body over 1 MiB, refused rather than truncated | Stop |

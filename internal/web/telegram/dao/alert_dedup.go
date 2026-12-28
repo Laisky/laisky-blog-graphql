@@ -72,11 +72,7 @@ func (d *AlertDedup) prepareSchema(ctx context.Context) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		_ = tx.Rollback(cleanup)
-	}()
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(140731625, 1)"); err != nil {
 		return errors.WithStack(err)
 	}

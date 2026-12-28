@@ -335,12 +335,13 @@ func (r *MutationResolver) deliverAuthorizedAlert(ctx context.Context, alert *mo
 	}
 	logger.Debug("send complete telegram alert", zap.Int("subscribers", len(recipients)), zap.Int("payload_bytes", len(complete)))
 	outcome := &AlertFanoutError{Total: len(recipients)}
+	budget := newAlertDedupBudget()
 	for _, uid := range recipients {
 		if ctx.Err() != nil {
 			outcome.cause = ctx.Err()
 			break
 		}
-		result, sendErr := r.deliverAlertRecipient(ctx, alert, uid, complete, fingerprint)
+		result, sendErr := r.deliverAlertRecipient(ctx, alert, uid, complete, fingerprint, budget)
 		switch result {
 		case alertRecipientSuppressed:
 			outcome.Suppressed++

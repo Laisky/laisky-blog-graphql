@@ -67,15 +67,9 @@ func semanticAlertFingerprint(msg string) string {
 		return ""
 	}
 	parts := []string{alertFingerprintVersion, "logger", logger, "level", level, "message", message, "family", family}
-	if raw := alertString(fields, "url"); raw != "" && alertString(fields, "route") == "" &&
-		alertString(fields, "http.route") == "" && alertString(fields, "target_hostname") == "" {
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Path != "/api/status" {
-			// The actual One API status route is safe to classify. For opaque
-			// paths, do not conflate different targets or store raw URLs.
-			return ""
-		}
-		parts = append(parts, "route", "/api/status")
+	parts, ok = appendAlertURLIdentity(parts, fields)
+	if !ok {
+		return ""
 	}
 	for _, field := range fingerprintIdentityFields {
 		raw, exists := fields[field]
@@ -90,6 +84,65 @@ func semanticAlertFingerprint(msg string) string {
 		parts = append(parts, field, value)
 	}
 	return hashAlertParts(parts...)
+}
+
+// appendAlertURLIdentity preserves the destination of an absolute URL even when
+// a separate route label is present. Only bounded canonical authority fields
+// enter the hash. Unknown URL-only paths or query-dependent targets bypass
+// deduplication rather than suppressing a distinct incident.
+func appendAlertURLIdentity(parts []string, fields map[string]json.RawMessage) ([]string, bool) {
+	rawField, exists := fields["url"]
+	if !exists {
+		return parts, true
+	}
+	if len(rawField) == 0 || rawField[0] != '"' {
+		return nil, false
+	}
+	raw := alertString(fields, "url")
+	if raw == "" {
+		return parts, true
+	}
+	if len(raw) > 4096 {
+		return nil, false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User != nil || parsed.Opaque != "" {
+		return nil, false
+	}
+	hasRoute := alertString(fields, "route") != "" || alertString(fields, "http.route") != ""
+	hasTarget := alertString(fields, "target_hostname") != "" || alertString(fields, "final_hostname") != ""
+	if parsed.IsAbs() || parsed.Host != "" {
+		scheme := strings.ToLower(parsed.Scheme)
+		host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+		if (scheme != "http" && scheme != "https") || host == "" || len(host) > 253 || strings.ContainsAny(host, " \t\r\n%") {
+			return nil, false
+		}
+		port := parsed.Port()
+		if port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n <= 0 || n > 65535 {
+				return nil, false
+			}
+			if (scheme == "http" && n == 80) || (scheme == "https" && n == 443) {
+				port = ""
+			} else {
+				port = strconv.Itoa(n)
+			}
+		}
+		parts = append(parts, "url_scheme", scheme, "url_target", host, "url_port", port)
+	} else if !strings.HasPrefix(parsed.Path, "/") {
+		return nil, false
+	}
+	if !hasTarget && (parsed.RawQuery != "" || parsed.Fragment != "") {
+		return nil, false
+	}
+	if !hasRoute && !hasTarget {
+		if parsed.Path != "/api/status" || parsed.RawPath != "" {
+			return nil, false
+		}
+		parts = append(parts, "route", "/api/status")
+	}
+	return parts, true
 }
 
 // framedAlertField reads the exact legacy framing without guessing ambiguous

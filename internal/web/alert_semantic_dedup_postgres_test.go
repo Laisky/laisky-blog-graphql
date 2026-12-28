@@ -21,7 +21,7 @@ import (
 	telegramSvc "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
 )
 
-// TestMongoAlertDedupAtomicLease verifies atomic state against real PostgreSQL, not
+// TestPostgresAlertDedupAtomicLease verifies atomic state against real PostgreSQL, not
 // a fake that cannot establish unique-key races or SQL upsert behavior.
 func TestPostgresAlertDedupAtomicLease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -89,7 +89,8 @@ func TestPostgresAlertDedupAtomicLease(t *testing.T) {
 		Suppressed  int64     `bson:"suppressed_count"`
 		Seen        int64     `bson:"seen_count"`
 	}
-	require.NoError(t, pool.QueryRow(ctx, "SELECT last_success_at,next_allowed_at,expires_at,suppressed_count,seen_count FROM telegram_alert_delivery_dedup WHERE fingerprint=$1", key).Scan(&state.LastSuccess, &state.NextAllowed, &state.ExpiresAt, &state.Suppressed, &state.Seen))
+	require.NoError(t, pool.QueryRow(ctx, "SELECT last_success_at,next_allowed_at,expires_at,suppressed_count,seen_count FROM telegram_alert_delivery_dedup WHERE fingerprint=$1", key).
+		Scan(&state.LastSuccess, &state.NextAllowed, &state.ExpiresAt, &state.Suppressed, &state.Seen))
 	require.Equal(t, time.Hour, state.NextAllowed.Sub(state.LastSuccess), "duplicates must not extend the rolling window")
 	require.EqualValues(t, 5, state.Suppressed)
 	require.EqualValues(t, workers+5, state.Seen)
@@ -169,7 +170,9 @@ func TestPostgresSemanticAlertDedupEndToEnd(t *testing.T) {
 		require.NoError(t, err)
 	}
 	synthetic := func(task string, status int) string {
-		return fmt.Sprintf("logger: \x60go-ramjet.run_dynamic_web_crawler.verified_crawler_task\x60\ntime: \x602026-12-26T10:55:21Z\x60\nlevel: \x60error\x60\nmessage: \x60verified crawler task failed\x60\n{\"source_service\":\"go-ramjet\",\"stage\":\"render\",\"error_code\":\"render_failed\",\"upstream_status\":%d,\"task_id\":%q,\"target_hostname\":\"synthetic.test\",\"error\":\"Invalid http status code or phrase (-32602)\"}", status, task)
+		return fmt.Sprintf("logger: \x60go-ramjet.run_dynamic_web_crawler.verified_crawler_task\x60\ntime: \x602026-12-26T10:55:21Z\x60\nlevel: \x60error\x60\nmessage: \x60verified crawler task failed\x60\n"+
+			"{\"source_service\":\"go-ramjet\",\"stage\":\"render\",\"error_code\":\"render_failed\",\"upstream_status\":%d,\"task_id\":%q,\"target_hostname\":\"synthetic.test\","+
+			"\"error\":\"Invalid http status code or phrase (-32602)\"}", status, task)
 	}
 	const workers = 16
 	results := make(chan error, workers)

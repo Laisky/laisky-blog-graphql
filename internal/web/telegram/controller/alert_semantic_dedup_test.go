@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -26,7 +27,10 @@ func (s *semanticScenario) ValidateTokenForAlertType(_ context.Context, _, name 
 }
 
 func semanticAlertBody(task string, status int) string {
-	return fmt.Sprintf("logger: %sgo-ramjet.run_dynamic_web_crawler.verified_crawler_task%s\ntime: %s2026-12-26T10:55:21.040981858Z%s\nlevel: %serror%s\nmessage: %sverified crawler task failed%s\n{\"source_service\":\"go-ramjet\",\"task_id\":%q,\"stage\":\"render\",\"category\":\"render_failed\",\"error_code\":\"render_failed\",\"target_hostname\":\"example.test\",\"upstream_status\":%d,\"error\":\"crawler render: render_failed: verified renderer failed: fulfill renderer request: Invalid http status code or phrase (-32602)\"}", "`", "`", "`", "`", "`", "`", "`", "`", task, status)
+	return fmt.Sprintf("logger: %sgo-ramjet.run_dynamic_web_crawler.verified_crawler_task%s\ntime: %s2026-12-26T10:55:21.040981858Z%s\nlevel: %serror%s\nmessage: %sverified crawler task failed%s\n"+
+		"{\"source_service\":\"go-ramjet\",\"task_id\":%q,\"stage\":\"render\",\"category\":\"render_failed\",\"error_code\":\"render_failed\","+
+		"\"target_hostname\":\"example.test\",\"upstream_status\":%d,"+
+		"\"error\":\"crawler render: render_failed: verified renderer failed: fulfill renderer request: Invalid http status code or phrase (-32602)\"}", "`", "`", "`", "`", "`", "`", "`", "`", task, status)
 }
 
 func TestSemanticAlertDedupVariedIDs(t *testing.T) {
@@ -66,16 +70,22 @@ func TestSemanticAlertDedupPartialRetry(t *testing.T) {
 }
 
 // memorySemanticDedup models the acknowledged-window state for resolver tests.
-// Real Mongo atomicity and time comparisons are covered by the native contracts.
+// Real PostgreSQL atomicity and time comparisons are covered by the native contracts.
 type memorySemanticDedup struct {
-	mu         sync.Mutex
-	leases     map[string]string
-	acked      map[string]bool
-	failClaim  bool
-	failFinish bool
+	mu          sync.Mutex
+	leases      map[string]string
+	acked       map[string]bool
+	failClaim   bool
+	failFinish  bool
+	blockClaim  bool
+	blockFinish bool
 }
 
-func (d *memorySemanticDedup) Claim(_ context.Context, key, token string) (dao.AlertDedupDecision, error) {
+func (d *memorySemanticDedup) Claim(ctx context.Context, key, token string) (dao.AlertDedupDecision, error) {
+	if d.blockClaim {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failClaim {
@@ -95,7 +105,11 @@ func (d *memorySemanticDedup) Claim(_ context.Context, key, token string) (dao.A
 	return dao.AlertDedupClaimed, nil
 }
 
-func (d *memorySemanticDedup) Finish(_ context.Context, key, token string, accepted bool) error {
+func (d *memorySemanticDedup) Finish(ctx context.Context, key, token string, accepted bool) error {
+	if d.blockFinish {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failFinish || d.leases[key] != token {
@@ -207,4 +221,72 @@ func TestSemanticAlertDedupFailureDoesNotSuppress(t *testing.T) {
 			require.Len(t, svc.attempts, 2)
 		})
 	}
+}
+
+// TestSemanticAlertURLTargetsRemainIndependent verifies actual recipient delivery,
+// not just a hash comparison, when a source reports only its absolute URL.
+func TestSemanticAlertURLTargetsRemainIndependent(t *testing.T) {
+	for _, routeField := range []string{"", "route", "http.route"} {
+		t.Run(routeField, func(t *testing.T) {
+			enableAlertThrottle(t)
+			svc := &semanticScenario{alertControllerScenario: alertControllerScenario{users: []*model.MonitorUsers{{UID: 11}}}}
+			resolver := NewMutationResolver(svc)
+			body := func(raw string) string {
+				fields := fmt.Sprintf(`"url":%q`, raw)
+				if routeField != "" {
+					fields += fmt.Sprintf(`,%q:"/api/status"`, routeField)
+				}
+				return strings.Replace(semanticAlertBody("task", 419), `"target_hostname":"example.test"`, fields, 1)
+			}
+			for _, raw := range []string{"https://alpha.test/api/status", "https://beta.test/api/status"} {
+				_, err := resolver.TelegramMonitorAlert(context.Background(), "synthetic_type", "synthetic-token", body(raw))
+				require.NoError(t, err)
+			}
+			require.Len(t, svc.attempts, 2, "a distinct URL target must have its own provider acknowledgement")
+			_, err := resolver.TelegramMonitorAlert(context.Background(), "synthetic_type", "synthetic-token", body("https://ALPHA.test:443/api/status"))
+			require.NoError(t, err)
+			require.Len(t, svc.attempts, 2, "canonical equivalent destination deduplicates")
+			for _, raw := range []string{"http://alpha.test/api/status", "https://alpha.test:8443/api/status"} {
+				_, err = resolver.TelegramMonitorAlert(context.Background(), "synthetic_type", "synthetic-token", body(raw))
+				require.NoError(t, err)
+			}
+			require.Len(t, svc.attempts, 4, "scheme and nondefault port are distinct")
+		})
+	}
+}
+
+// TestSemanticAlertDedupStorageDeadlinePreservesFanout reproduces optional
+// storage consuming the caller deadline despite a healthy Telegram provider.
+func TestSemanticAlertDedupStorageDeadlinePreservesFanout(t *testing.T) {
+	for _, mode := range []string{"claim", "finish"} {
+		t.Run(mode, func(t *testing.T) {
+			enableAlertThrottle(t)
+			store := &memorySemanticDedup{blockClaim: mode == "claim", blockFinish: mode == "finish"}
+			svc := &semanticScenario{store: store, alertControllerScenario: alertControllerScenario{
+				users: []*model.MonitorUsers{{UID: 11}, {UID: 22}, {UID: 33}},
+				send:  func(ctx context.Context, _ int, _ string) error { return ctx.Err() },
+			}}
+			resolver := NewMutationResolver(svc)
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			_, err := resolver.TelegramMonitorAlert(ctx, "synthetic_type", "synthetic-token", semanticAlertBody("task", 419))
+			require.NoError(t, err, "optional state must reserve time for ordinary delivery")
+			require.Len(t, svc.attempts, 3)
+		})
+	}
+}
+
+func TestSemanticAlertAmbiguousURLsFailOpen(t *testing.T) {
+	for _, url := range []string{"https://user:password@alpha.test/api/status", "https://alpha.test/api/status?target=dynamic", "ftp://alpha.test/api/status", "//alpha.test/api/status", "https://alpha.test:99999/api/status", "not-a-url"} {
+		body := strings.Replace(semanticAlertBody("task", 419), `"target_hostname":"example.test"`, fmt.Sprintf(`"route":"/api/status","url":%q`, url), 1)
+		require.Empty(t, semanticAlertFingerprint(body), url)
+	}
+}
+
+func TestSemanticAlertRelativeStatusRouteRemainsClassifiable(t *testing.T) {
+	body := strings.Replace(semanticAlertBody("task", 419), `"target_hostname":"example.test"`, `"url":"/api/status"`, 1)
+	first := semanticAlertFingerprint(body)
+	require.NotEmpty(t, first)
+	require.Equal(t, first, semanticAlertFingerprint(strings.Replace(body, `"task_id":"task"`, `"task_id":"another"`, 1)))
+	require.Empty(t, semanticAlertFingerprint(strings.Replace(body, "/api/status", "/unknown/path", 1)))
 }
