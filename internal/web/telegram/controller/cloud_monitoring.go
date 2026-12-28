@@ -394,7 +394,11 @@ func (h *CloudMonitoringWebhook) ServeHTTP(w http.ResponseWriter, r *http.Reques
 
 	deliverCtx, cancel := context.WithTimeout(ctx, h.deliveryTimeout)
 	defer cancel()
-	if _, err = h.sender.deliverAuthorizedAlert(deliverCtx, alert, complete); err != nil {
+	fingerprint := ""
+	if h.sender.dedup != nil {
+		fingerprint = cloudIncidentFingerprint(incident, env)
+	}
+	if _, err = h.sender.deliverAuthorizedAlert(deliverCtx, alert, complete, fingerprint); err != nil {
 		logger.Error("forward cloud monitoring incident", zap.Error(err))
 		var fanout *AlertFanoutError
 		if errors.As(err, &fanout) && fanout.RetryAfterSeconds > 0 {

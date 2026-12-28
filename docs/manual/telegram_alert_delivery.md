@@ -130,11 +130,62 @@ and deadline causes remain discoverable through `errors.Is`. Rejected,
 unconfirmed and unattempted recipients are counted separately from accepted ones.
 
 There are **no automatic retries**, including for 429. A caller may explicitly
-retry the full request, honoring a provider retry-after, but that can duplicate
-recipients already accepted during a partial or ambiguous earlier attempt. Two
-separate identical requests remain two events. No persisted idempotency/history
-store is added. A successful SDK `Send` is still local queue admission; the SDK's
-asynchronous sender does not create a recipient-delivery receipt.
+retry the full request, honoring a provider retry-after. Unconfirmed sends can
+still be duplicates because Telegram's external acknowledgement and the database
+write cannot be made atomic.
+
+## Semantic duplicate notification suppression
+
+After normal authentication and rate-limit admission, recognized structured
+incident alerts and typed Cloud Monitoring incidents share a per-alert-type,
+per-recipient rolling **one-hour window**, beginning only with a successful
+Telegram acknowledgement. Repeated observations do not extend that window.
+Delivery to one recipient does not suppress retries for other recipients.
+An in-flight matching attempt cannot be reported as confirmed; it returns a
+retryable incomplete fanout (pending). The legacy response for ordinary
+unsuppressed fanout is unchanged.
+
+The versioned fingerprint uses stable service/logger/level/message,
+error family, category, stage, status, operation and target labels from the
+recognized logger envelope. Trace/request/task IDs, timestamps, timings and
+stack diagnostics are not identity. Absolute URL targets use bounded canonical
+HTTP scheme/host/port even when a route label is present; ambiguous URL-only
+targets bypass deduplication. Unknown opaque text, ambiguous envelopes,
+unstructured or oversized error details and unknown Cloud Monitoring incident
+states retain original delivery. Known renderer startup resource exhaustion
+uses a narrow error template; otherwise exact bounded error details distinguish
+causes. OPEN and RESOLVED Cloud Monitoring incidents never suppress each other.
+Telegram receives the original complete text/document unchanged.
+
+PostgreSQL uses a unique hashed key, an atomic lease (two minutes), and
+server-side timestamps for the ACK window. A storage failure degrades to the
+older authenticated/limited send instead of losing the first alert. A rejected
+or unconfirmed provider attempt never opens a suppression window. Failed
+finalization or a crash may cause a later duplicate rather than silent loss.
+No raw event journal is added: the fixed-size state holds only a hash, lease
+nonce, timestamps, decisions and aggregate counts, with periodic bounded cleanup after
+24 hours of inactivity. Cleanup timing does not define suppression. Optional claim/finalization
+share one bounded per-fanout database budget (at most two seconds, and at
+most a fifth of the remaining caller deadline per operation); after any
+storage fault or exhausted budget remaining recipients use ordinary delivery.
+The existing authenticated ingress budgets remain in force even for repeats.
+Low-frequency logs report suppressed/pending/degraded totals without message
+content or subscriber identifiers.
+
+Semantic suppression is enabled by default where the existing settings.db.mcp PostgreSQL pool is configured. To temporarily restore previous behavior, set
+`settings.telegram.semantic_dedup.disabled: true` before starting the service.
+No new database or credential is needed. Native database acceptance is
+run deliberately in an isolated local environment or by manual dispatch
+of the telegram-alert-postgres-contract workflow, consistent with fast-CI
+cadence; ordinary PR updates keep lightweight checks.
+
+References: [PostgreSQL INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html),
+[locking clauses](https://www.postgresql.org/docs/current/sql-select.html),
+[Alertmanager grouping and repeat policy](https://prometheus.io/docs/alerting/latest/configuration/),
+and [OpenTelemetry error classification](https://opentelemetry.io/docs/specs/semconv/attributes-registry/error/).
+
+A successful SDK `Send` is still local queue admission; the SDK's asynchronous
+sender does not create a recipient-delivery receipt.
 
 ## MongoDB indexes
 
@@ -265,7 +316,7 @@ Responses carry a status only:
 
 | Status | Meaning | Sender should |
 | --- | --- | --- |
-| 204 | Every subscriber's send was acknowledged | Stop |
+| 204 | Every subscriber has a fresh acknowledgement or an active acknowledgement for the same semantic incident | Stop |
 | 400 | Invalid `env`, unreadable body, invalid JSON, a timestamp outside the forms above, or no `incident` | Stop; a retry cannot help |
 | 401 | Missing or refused credentials, with a `WWW-Authenticate` challenge | Send credentials; Monitoring needs this first response |
 | 413 | Body over 1 MiB, refused rather than truncated | Stop |

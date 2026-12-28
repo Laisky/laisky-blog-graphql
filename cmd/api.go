@@ -270,6 +270,9 @@ func runAPI(ctx context.Context) error {
 				logger.Error("telegram alert throttle configuration is invalid; telegram alerting stays disabled",
 					zap.Error(throttleErr))
 			}
+			if mcpStoresOpened != nil {
+				args.TelegramSvc.ConfigureAlertDedup(ctx, mcpStoresOpened.pgx)
+			}
 			args.TelegramCtl = telegramCtl.NewTelegram(ctx, args.TelegramSvc)
 		}
 	} else {
