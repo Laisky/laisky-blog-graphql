@@ -355,7 +355,7 @@ func testScopedAlertJournal(t *testing.T, enableDedup bool) {
 	_, err = blocked.Exec(ctx, "SELECT scope FROM telegram_alert_journal_stream FOR UPDATE")
 	require.NoError(t, err)
 	shortCtx, shortCancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	_, err = resolver.mutationResolver.telegramMutation.MutationResolver.TelegramMonitorAlert(shortCtx, receiverAlertType, receiverAlertToken, "opaque lock-contended occurrence")
+	_, err = resolver.mutationResolver.telegramMutation.TelegramMonitorAlert(shortCtx, receiverAlertType, receiverAlertToken, "opaque lock-contended occurrence")
 	shortCancel()
 	require.NoError(t, err, "optional journal contention must preserve ordinary delivery time")
 	require.NoError(t, blocked.Rollback(ctx))
