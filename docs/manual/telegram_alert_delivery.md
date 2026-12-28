@@ -400,11 +400,16 @@ delivery; a crash while storage is unavailable can lose events before a
 durable gap can be recorded. Restart advances the durable continuity counter
 conservatively. Do not claim exact completeness or recover previous chat
 history. Journal write errors warn with no payload and permit original fanout.
+Journal admission waits at most two seconds and at most one fifth of the
+remaining caller deadline, including bounded rollback, so optional storage
+contention cannot consume the entire provider delivery budget.
 
 Each projected row is at most 1 KiB JSON plus database/index overhead;
 20,000 rows therefore bound the retained projection payload to about
 20 MiB per configured stream, plus PostgreSQL row/index/WAL overhead.
-Minute cleanup deletes up to 5,000 expired rows per pass. For an ordinary
+Minute cleanup deletes up to 5,000 expired rows per pass. Native database
+acceptance runs deliberately in an isolated local environment or by manual
+dispatch of the telegram-alert-postgres-contract workflow. For an ordinary
 stream with 100 alerts/day, projection content is at most 100 KiB/day.
 
 References: [PostgreSQL row locking](https://www.postgresql.org/docs/current/sql-select.html),

@@ -104,11 +104,10 @@ func (s *Store) Prepare(ctx context.Context) error {
 	return nil
 }
 
-func rollback(ctx context.Context, tx pgx.Tx) {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	_ = tx.Rollback(cleanup)
-}
+// Rollback uses the same bounded operation context, so optional storage
+// cannot extend a delivery deadline during network cleanup. pgxpool releases
+// the connection even on rollback failure.
+func rollback(ctx context.Context, tx pgx.Tx) { _ = tx.Rollback(ctx) }
 
 func (s *Store) prepare(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)

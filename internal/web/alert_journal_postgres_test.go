@@ -347,6 +347,28 @@ func testScopedAlertJournal(t *testing.T, enableDedup bool) {
 	} else {
 		require.Len(t, deliveries, 15)
 	}
+	// A healthy provider must not lose recipients solely because the
+	// optional PostgreSQL journal waits on its stream row lock.
+	blocked, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = blocked.Rollback(context.Background()) }()
+	_, err = blocked.Exec(ctx, "SELECT scope FROM telegram_alert_journal_stream FOR UPDATE")
+	require.NoError(t, err)
+	shortCtx, shortCancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, err = resolver.mutationResolver.telegramMutation.MutationResolver.TelegramMonitorAlert(shortCtx, receiverAlertType, receiverAlertToken, "opaque lock-contended occurrence")
+	shortCancel()
+	require.NoError(t, err, "optional journal contention must preserve ordinary delivery time")
+	require.NoError(t, blocked.Rollback(ctx))
+	afterLock, _ := bot.snapshot()
+	require.Len(t, afterLock, len(deliveries)+2)
+	lockedPage := page("?cursor=" + url.QueryEscape(recovered.Cursor))
+	require.True(t, lockedPage.Gap)
+	require.Empty(t, lockedPage.Events)
+	require.Empty(t, harness.call(t, receiverAlertToken, "opaque recovery after lock").Errors)
+	lockRecovered := page("?cursor=" + url.QueryEscape(recovered.Cursor))
+	require.True(t, lockRecovered.Gap)
+	require.Greater(t, lockRecovered.GapCount, recovered.GapCount)
+	require.Len(t, lockRecovered.Events, 1)
 	revoked.Store(true)
 	read(reader, "", 401)
 	revoked.Store(false)

@@ -70,7 +70,11 @@ func (s *Telegram) RecordAlertJournal(ctx context.Context, alert *model.AlertTyp
 		if uid != s.alertJournal.owner {
 			continue
 		}
-		bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
+		budget := 2 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, max(0, time.Until(deadline)/5))
+		}
+		bounded, cancel := context.WithTimeout(ctx, budget)
 		err := s.alertJournal.store.Append(bounded, event, stableID)
 		cancel()
 		if err != nil {

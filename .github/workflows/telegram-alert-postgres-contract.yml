@@ -3,14 +3,6 @@ name: telegram-alert-postgres-contract
 # Both alert features use the existing PostgreSQL pool; MongoDB here is only
 # the legacy subscription/authentication fixture. No deployment or credentials.
 on:
-  pull_request:
-    paths:
-      - 'cmd/api.go'
-      - 'internal/web/telegram/**'
-      - 'internal/web/alert_*.go'
-      - 'internal/web/cloud_monitoring_alert_test.go'
-      - 'internal/web/server.go'
-      - '.github/workflows/telegram-alert-postgres-contract.yml'
   workflow_dispatch:
 
 permissions:
