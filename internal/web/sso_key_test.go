@@ -204,6 +204,18 @@ func TestSSOAPIKeyLifecycle(t *testing.T) {
 	inactive.Store(true)
 	require.Equal(t, 401, ssoFixtureRequest(router, "/sso/api-key/introspect", req, secondPair.Access, "").Code)
 	require.Equal(t, 401, ssoFixtureRequest(router, "/sso/api-key/refresh", req, secondPair.Refresh, "").Code)
+	// Rotating only the scoped signer invalidates both a prior access
+	// token and its otherwise-live refresh reference. Ordinary SSO survives.
+	inactive.Store(false)
+	rotating := prove("/sso/api-key/code", binding, testKey)
+	rotatingPair := parse(ssoFixtureRequest(router, "/sso/token", rotating, "", "").Body.Bytes())
+	_, nextKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	nextDER, err := x509.MarshalPKCS8PrivateKey(nextKey)
+	require.NoError(t, err)
+	gconfig.Shared.Set("settings.web.sso_api_key_jwt.private_key", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: nextDER})))
+	require.Equal(t, 401, ssoFixtureRequest(router, "/sso/api-key/introspect", req, rotatingPair.Access, "").Code)
+	require.Equal(t, 401, ssoFixtureRequest(router, "/sso/api-key/refresh", req, rotatingPair.Refresh, "").Code)
 	// Existing username code path continues with its original JWT and no refresh.
 	generic := prove("/sso/code", binding, username)
 	response := ssoFixtureRequest(router, "/sso/token", generic, "", "https://yt.laisky.com")

@@ -307,7 +307,10 @@ add it to the five registered callback query fields.
   same client body returns a new access/refresh pair. Rotation is an atomic
   compare-and-swap; only one concurrent attempt wins. Serialize refreshes in
   the application session; if a legitimate concurrent request loses, reuse the
-  winner held in the protected server session. Lost/replayed references cannot
+  winner held in the protected server session. Only a domain-separated keyed HMAC-SHA256 digest of the issuer-generated
+  random opaque reference is stored (HKDF-SHA256 pepper from the independent
+  scoped signer); rotating the scoped signing key invalidates old refresh grants
+  and access signatures, never the ordinary SSO key. Lost/replayed references cannot
   be recovered by the issuer or extend expiry; the user reauthenticates when
   necessary. No background reuse or storage of the raw API key.
 - Backend `POST /sso/api-key/revoke`: current refresh bearer with the same

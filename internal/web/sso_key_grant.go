@@ -21,6 +21,7 @@ import (
 const (
 	ssoKeySessionTTL  = 24 * time.Hour
 	ssoKeyGrantPrefix = "sso:api-key:grant:"
+	ssoKeyUIDField    = "uid"
 )
 
 type ssoKeyGrant struct {
@@ -38,7 +39,7 @@ func scopedToken(grant ssoKeyGrant, sid string) (string, time.Time, error) {
 		return "", time.Time{}, errors.New("scoped grant expired")
 	}
 	claims := &jwt.APIKeyClaims{RegisteredClaims: jwtLib.RegisteredClaims{
-		Issuer: jwt.SSOAPIKeyIssuer, Subject: grant.UID, Audience: jwtLib.ClaimStrings{grant.ClientID},
+		Issuer: jwt.ScopedSSOIssuer, Subject: grant.UID, Audience: jwtLib.ClaimStrings{grant.ClientID},
 		ID: uuid.NewString(), IssuedAt: jwtLib.NewNumericDate(now), ExpiresAt: jwtLib.NewNumericDate(expiry),
 	}, UID: grant.UID, TokenID: grant.TokenID, Scope: grant.ClientID + ":access", SessionID: sid}
 	raw, err := jwt.SignSSOAPIKeyToken(claims)
@@ -78,7 +79,7 @@ func (h ssoCodeHandler) issueScopedKeyCode(c *gin.Context, binding ssoCodeBindin
 		keyFailure(c, http.StatusServiceUnavailable)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"code": code, "expires_in": int64(ttl.Seconds())})
+	c.JSON(http.StatusOK, gin.H{"code": code, ssoExpiresInField: int64(ttl.Seconds())})
 }
 
 func (h ssoCodeHandler) redeemKeyCode(c *gin.Context, request ssoTokenRequest, record ssoCodeRecord) {
@@ -109,7 +110,11 @@ func (h ssoCodeHandler) redeemKeyCode(c *gin.Context, request ssoTokenRequest, r
 		return
 	}
 	refresh = claims.SessionID + "." + refresh
-	grant.RefreshDigest = ssoDigest(refresh)
+	grant.RefreshDigest, err = jwt.DigestSSORefreshReference(refresh)
+	if err != nil {
+		keyFailure(c, http.StatusServiceUnavailable)
+		return
+	}
 	access, accessExpiry, err := scopedToken(grant, claims.SessionID)
 	if err != nil {
 		keyFailure(c, http.StatusUnauthorized)
@@ -129,7 +134,7 @@ func (h ssoCodeHandler) redeemKeyCode(c *gin.Context, request ssoTokenRequest, r
 }
 
 func writeKeyToken(c *gin.Context, access, refresh string, accessExpiry time.Time, refreshExpiry int64) {
-	c.JSON(http.StatusOK, gin.H{"access_token": access, "token_type": "Bearer", "expires_in": max(0, int64(time.Until(accessExpiry).Seconds())),
+	c.JSON(http.StatusOK, gin.H{"access_token": access, "token_type": "Bearer", ssoExpiresInField: max(0, int64(time.Until(accessExpiry).Seconds())),
 		"refresh_token": refresh, "refresh_expires_in": max(0, int64(time.Until(time.Unix(refreshExpiry, 0)).Seconds()))})
 }
 
@@ -191,7 +196,7 @@ func (h ssoCodeHandler) introspectKey(c *gin.Context) {
 			return
 		}
 		expiry := minTime(claims.ExpiresAt.Time, time.Unix(grant.ExpiresAt, 0))
-		c.JSON(http.StatusOK, gin.H{"active": true, "uid": grant.UID, "token_id": grant.TokenID, "scope": claims.Scope, "expires_in": max(0, int64(time.Until(expiry).Seconds()))})
+		c.JSON(http.StatusOK, gin.H{"active": true, ssoKeyUIDField: grant.UID, "token_id": grant.TokenID, "scope": claims.Scope, ssoExpiresInField: max(0, int64(time.Until(expiry).Seconds()))})
 	})
 }
 
@@ -219,7 +224,12 @@ func (h ssoCodeHandler) refreshKey(c *gin.Context) {
 			keyAuthorityFailure(c, err)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(grant.RefreshDigest), []byte(ssoDigest(old))) != 1 {
+		digest, err := jwt.DigestSSORefreshReference(old)
+		if err != nil {
+			keyAuthorityFailure(c, blogoneapi.ErrKeyIdentityUnavailable)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(grant.RefreshDigest), []byte(digest)) != 1 {
 			keyFailure(c, http.StatusUnauthorized)
 			return
 		}
@@ -229,7 +239,11 @@ func (h ssoCodeHandler) refreshKey(c *gin.Context) {
 			return
 		}
 		refresh := sid + "." + random
-		grant.RefreshDigest = ssoDigest(refresh)
+		grant.RefreshDigest, err = jwt.DigestSSORefreshReference(refresh)
+		if err != nil {
+			keyFailure(c, http.StatusServiceUnavailable)
+			return
+		}
 		access, expiry, err := scopedToken(grant, sid)
 		if err != nil {
 			keyFailure(c, http.StatusUnauthorized)
@@ -277,7 +291,12 @@ func (h ssoCodeHandler) revokeKey(c *gin.Context) {
 			return
 		}
 		var grant ssoKeyGrant
-		if json.Unmarshal([]byte(raw), &grant) != nil || grant.ClientID != req.ClientID || subtle.ConstantTimeCompare([]byte(grant.RefreshDigest), []byte(ssoDigest(ref))) != 1 {
+		digest, err := jwt.DigestSSORefreshReference(ref)
+		if err != nil {
+			keyAuthorityFailure(c, blogoneapi.ErrKeyIdentityUnavailable)
+			return
+		}
+		if json.Unmarshal([]byte(raw), &grant) != nil || grant.ClientID != req.ClientID || subtle.ConstantTimeCompare([]byte(grant.RefreshDigest), []byte(digest)) != 1 {
 			keyFailure(c, http.StatusUnauthorized)
 			return
 		}

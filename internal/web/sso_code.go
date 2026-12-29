@@ -34,6 +34,7 @@ const (
 	ssoRequestTimeout          = 5 * time.Second
 	ssoBodyLimit               = 8192
 	ssoErrorField              = "error"
+	ssoExpiresInField          = "expires_in"
 	ssoInvalidRequest          = "invalid_request"
 	ssoInvalidGrant            = "invalid_grant"
 	ssoInvalidSession          = "invalid_session"
@@ -370,7 +371,7 @@ func (h ssoCodeHandler) issue(c *gin.Context) {
 		return
 	}
 	logger.Debug("issued scoped sso code")
-	c.JSON(http.StatusOK, gin.H{"code": code, "expires_in": int64(ttl.Seconds())})
+	c.JSON(http.StatusOK, gin.H{"code": code, ssoExpiresInField: int64(ttl.Seconds())})
 }
 
 func newSSOReference() (string, error) {
@@ -494,5 +495,5 @@ func (h ssoCodeHandler) redeem(c *gin.Context) {
 		return
 	}
 	logger.Debug("redeemed scoped sso code")
-	c.JSON(http.StatusOK, gin.H{"access_token": record.Token, "token_type": "Bearer", "expires_in": int64(time.Until(expiry).Seconds())})
+	c.JSON(http.StatusOK, gin.H{"access_token": record.Token, "token_type": "Bearer", ssoExpiresInField: int64(time.Until(expiry).Seconds())})
 }

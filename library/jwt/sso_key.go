@@ -6,16 +6,17 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"strings"
+	"time"
+
 	"github.com/Laisky/errors/v2"
 	gconfig "github.com/Laisky/go-config/v2"
 	jwtLib "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"strings"
-	"time"
 )
 
 const (
-	SSOAPIKeyIssuer = "laisky-sso-api-key"
+	ScopedSSOIssuer = "laisky-sso-api-key"
 	SSOAPIKeyTTL    = 5 * time.Minute
 )
 
@@ -55,7 +56,7 @@ func ParseSSOAPIKeyToken(raw, clientID string) (*APIKeyClaims, error) {
 	key := privateKey.Public()
 	claims := new(APIKeyClaims)
 	token, err := jwtLib.ParseWithClaims(raw, claims, func(_ *jwtLib.Token) (any, error) { return key, nil },
-		jwtLib.WithIssuer(SSOAPIKeyIssuer), jwtLib.WithAudience(clientID), jwtLib.WithValidMethods([]string{jwtLib.SigningMethodEdDSA.Alg()}), jwtLib.WithExpirationRequired(), jwtLib.WithIssuedAt())
+		jwtLib.WithIssuer(ScopedSSOIssuer), jwtLib.WithAudience(clientID), jwtLib.WithValidMethods([]string{jwtLib.SigningMethodEdDSA.Alg()}), jwtLib.WithExpirationRequired(), jwtLib.WithIssuedAt())
 	if err != nil || token == nil || !token.Valid || !validAPIKeyClaims(claims, clientID) {
 		return nil, errors.New("invalid scoped credential")
 	}
@@ -64,7 +65,7 @@ func ParseSSOAPIKeyToken(raw, clientID string) (*APIKeyClaims, error) {
 
 func validAPIKeyClaims(c *APIKeyClaims, clientID string) bool {
 	validID := func(s string) bool { id, err := uuid.Parse(s); return err == nil && id != uuid.Nil && id.String() == s }
-	return c.Issuer == SSOAPIKeyIssuer && len(c.Audience) == 1 && c.Audience[0] == clientID &&
+	return c.Issuer == ScopedSSOIssuer && len(c.Audience) == 1 && c.Audience[0] == clientID &&
 		c.Subject == c.UID && validID(c.UID) && validID(c.TokenID) && validID(c.ID) &&
 		c.ExpiresAt != nil && c.IssuedAt != nil && c.ExpiresAt.After(c.IssuedAt.Time) &&
 		c.ExpiresAt.Sub(c.IssuedAt.Time) <= SSOAPIKeyTTL &&

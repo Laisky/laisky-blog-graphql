@@ -58,9 +58,7 @@ func (r *Repo) ResolveKeyIdentity(ctx context.Context, tokenID, upstreamOwnerUUI
 	// disabled, expired or source-network-restricted credentials.
 	now := time.Now().UTC()
 	if token.ID <= 0 || token.UserID <= 0 || token.UUID != tokenID ||
-		(token.Status != tokenStatusEnabled && token.Status != tokenStatusExhausted) ||
-		(token.Subnet != nil && *token.Subnet != "") ||
-		(token.ExpiredTime != -1 && token.ExpiredTime <= now.Unix()) {
+		!eligibleKey(token, now) {
 		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
 	}
 	var owner User
@@ -121,7 +119,15 @@ func (r *Repo) ListNamedKeys(ctx context.Context, userID int) ([]NamedKey, error
 		if !canonicalID(row.UUID) {
 			continue
 		}
-		result = append(result, NamedKey{ID: row.UUID, Name: row.Name, Available: (row.Status == tokenStatusEnabled || row.Status == tokenStatusExhausted) && (row.Subnet == nil || *row.Subnet == "") && (row.ExpiredTime == -1 || row.ExpiredTime > time.Now().Unix())})
+		result = append(result, NamedKey{
+			ID: row.UUID, Name: row.Name, Available: eligibleKey(row, time.Now()),
+		})
 	}
 	return result, nil
+}
+
+func eligibleKey(token oneAPIToken, now time.Time) bool {
+	return (token.Status == tokenStatusEnabled || token.Status == tokenStatusExhausted) &&
+		(token.Subnet == nil || *token.Subnet == "") &&
+		(token.ExpiredTime == -1 || token.ExpiredTime > now.Unix())
 }

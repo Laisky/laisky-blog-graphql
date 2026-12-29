@@ -21,7 +21,7 @@ func (h ssoCodeHandler) registerKeyRoutes(e *gin.Engine, prefix urlPrefixConfig)
 				keyFailure(c, http.StatusServiceUnavailable)
 				return
 			}
-			c.JSON(http.StatusOK, gin.H{"issuer": jwt.SSOAPIKeyIssuer, "algorithm": "EdDSA", "public_key_pem": key, "ttl_seconds": int(jwt.SSOAPIKeyTTL.Seconds())})
+			c.JSON(http.StatusOK, gin.H{"issuer": jwt.ScopedSSOIssuer, "algorithm": "EdDSA", "public_key_pem": key, "ttl_seconds": int(jwt.SSOAPIKeyTTL.Seconds())})
 		})
 	}
 

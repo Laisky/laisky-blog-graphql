@@ -6,9 +6,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 )
 
 func TestSSOAPIKeyAuthorityHTTPContract(t *testing.T) {

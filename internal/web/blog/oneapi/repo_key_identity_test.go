@@ -1,10 +1,11 @@
 package oneapi
 
 import (
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 func TestKeyIdentityUsesLegacySSOLinkAndFreshOwner(t *testing.T) {
