@@ -146,10 +146,6 @@ func (g *UpstreamGate) refusal(source sourceBudget, class callClass, now time.Ti
 // charge takes one token from the budgets of class at now and counts the
 // call in the one-api window. It returns the refusing budget, or "" once the
 // call is charged. A refused call keeps every token it had reserved.
-func (g *UpstreamGate) charge(source sourceBudget, class callClass, now time.Time) string {
-	return g.chargeRoute(source, class, now, oneapi.RouteTokenBalance)
-}
-
 func (g *UpstreamGate) chargeRoute(source sourceBudget, class callClass, now time.Time, route string) string {
 	g.charging.Lock()
 	defer g.charging.Unlock()

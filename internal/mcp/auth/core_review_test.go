@@ -170,7 +170,7 @@ func TestRefusedChargesNeverSpendTokens(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 64 {
 			wg.Go(func() {
-				require.Equal(t, refusalWindow, gate.charge(source, callNewKey, now), "the window is full")
+				require.Equal(t, refusalWindow, gate.chargeRoute(source, callNewKey, now, oneapi.RouteTokenBalance), "the window is full")
 			})
 		}
 		wg.Wait()
