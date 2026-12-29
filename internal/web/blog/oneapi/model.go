@@ -61,6 +61,7 @@ type oneAPIToken struct {
 	ExpiredTime    int64   `gorm:"column:expired_time"`
 	RemainQuota    int64   `gorm:"column:remain_quota"`
 	UnlimitedQuota bool    `gorm:"column:unlimited_quota"`
+	Subnet         *string `gorm:"column:subnet"`
 	CreatedAt      int64   `gorm:"column:created_at;autoCreateTime:milli"`
 	UpdatedAt      int64   `gorm:"column:updated_at;autoUpdateTime:milli"`
 }

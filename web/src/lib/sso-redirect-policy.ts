@@ -19,6 +19,7 @@ export interface SsoRegisteredClient {
   client_id: string;
   redirect_uris: string[];
   legacy_token_redirect?: string;
+  api_key_login?: boolean;
 }
 
 /** SsoRedirectPolicy is the issuer's legacy handoff mode plus its client registry. */
@@ -207,12 +208,14 @@ export function parseSsoRedirectPolicy(value: unknown): SsoRedirectPolicy | null
     const id = client.client_id;
     const uris = client.redirect_uris;
     const legacy = client.legacy_token_redirect ?? 'deny';
+    const keyLogin = client.api_key_login ?? false;
     if (typeof id !== 'string' || !isValidClientId(id) || id === 'blog' || clients.some((known) => known.client_id === id)
       || !Array.isArray(uris) || uris.length < 1 || uris.length > 8 || (legacy !== 'allow' && legacy !== 'deny')
+      || typeof keyLogin !== 'boolean' || (keyLogin && legacy !== 'deny')
       || uris.some((uri) => typeof uri !== 'string' || validateRedirectUri(uri) !== null)) {
       return null;
     }
-    clients.push({ client_id: id, redirect_uris: [...uris as string[]], legacy_token_redirect: legacy });
+    clients.push({ client_id: id, redirect_uris: [...uris as string[]], legacy_token_redirect: legacy, ...(keyLogin ? { api_key_login: true } : {}) });
   }
   // A registration reserves its hostname, so one hostname belongs to exactly one client and
   // classification never depends on the order in which clients are examined.
