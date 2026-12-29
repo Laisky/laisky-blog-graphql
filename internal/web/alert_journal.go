@@ -15,6 +15,7 @@ import (
 	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/alertjournal"
 	telegramSvc "github.com/Laisky/laisky-blog-graphql/internal/web/telegram/service"
+	"github.com/Laisky/laisky-blog-graphql/library/log"
 )
 
 const alertJournalPath = "/api/telegram/alerts"
@@ -60,7 +61,9 @@ func newAlertJournalHandler(svc *telegramSvc.Telegram) http.Handler {
 		page, err := svc.ReadAlertJournal(ctx, query.Get("cursor"), limit)
 		switch {
 		case err == nil:
-			_ = json.NewEncoder(w).Encode(page)
+			if err := json.NewEncoder(w).Encode(page); err != nil {
+				log.Logger.Debug("alert journal response write failed")
+			}
 		case errors.Is(err, telegramSvc.ErrAlertJournalForbidden):
 			writeAlertJournalError(w, http.StatusForbidden, "alert journal access denied")
 		case errors.Is(err, alertjournal.ErrCursor):
@@ -73,5 +76,7 @@ func newAlertJournalHandler(svc *telegramSvc.Telegram) http.Handler {
 }
 func writeAlertJournalError(w http.ResponseWriter, status int, msg string) {
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": msg}); err != nil {
+		log.Logger.Debug("alert journal error response write failed")
+	}
 }
