@@ -233,6 +233,104 @@ Redemption rules:
   origin of the client's registered callback; any other origin gets `403`.
 - Redemption rechecks that the session is still active.
 
+### Optional API-key sign-in for registered services
+
+An operator may opt a specific registered client in to **key-origin, application-only**
+sessions; normal SSO username, email-code, passkey and GitHub sign-in are unchanged.
+Do not opt in identity management, admin, accounting, or other high-privilege clients
+without an explicit separate scope review.
+
+```yaml
+settings:
+  web:
+    sso:
+      clients:
+        metube:
+          redirect_uris: [https://yt.laisky.com/auth/sso/callback]
+          api_key_login: true
+          legacy_token_redirect: deny
+    sso_api_key_jwt:
+      private_key: "${SCOPED_SSO_ED25519_PRIVATE_KEY}" # Independent PKCS#8 PEM; runtime secret injection
+```
+
+Never reuse the ordinary SSO private key. Missing, malformed or identical scoped
+signing material blocks key-origin issuance; it does not affect existing generic
+SSO. Provide the independent key via the existing SSO secret resource and standard
+VPS runtime injection, not source control. The public metadata route is
+`GET /sso/api-key/metadata`; its Ed25519 public key is distinct from ordinary
+SSO. An application that performs local validation pins the separate scoped key.
+Online introspection remains mandatory before authorizing a key-origin operation.
+
+Use the existing exact registered callback, state and S256 PKCE. On a fresh login
+the issuer offers both ordinary login and API-key login for opted-in clients. A
+returning application can explicitly initiate key switching by adding
+`key_login=1` to the **outer issuer login URL** alongside `redirect_to`; never
+add it to the five registered callback query fields.
+
+- `POST /sso/api-key/code`: the issuer page supplies the presented API key only
+  as its Authorization bearer, with the same five-field JSON binding as
+  `/sso/code`. The GQ backend consults the configured canonical HTTPS OneAPI
+  `GET /api/token/identity` using the existing authority admission budget.
+  Exhausted monetary quota does not make a zero-cost identity assertion invalid;
+  disabled, revoked, expired, unknown, banned or network-bound credentials fail.
+  The result is only the short single-use code; no key or token is put in a URL.
+- `POST /sso/api-key/list`: ordinary SSO bearer plus empty JSON object returns
+  `{"keys":[{"id":"<uuid>","name":"<label>","available":true}]}`, metadata only,
+  limited to the active owner, up to 1000 keys. Exceeding the bound fails explicitly
+  rather than silently dropping keys; OneAPI remains the authoritative key creation
+  and revocation UI.
+- `POST /sso/api-key/select`: ordinary SSO bearer with the same five-field code
+  binding plus `token_id`. Rechecks that the selected key belongs to the same
+  active canonical SSO UID and is eligible; does not retrieve the raw key. The
+  response is the same code as the proof flow. Key-origin sessions cannot list or
+  select other keys or manage the SSO profile.
+- Backend `POST /sso/token`: same existing code exchange format; generic
+  responses are unchanged. A key-origin exchange is server-side only (no browser
+  Origin) and returns `access_token`, `token_type:"Bearer"`, `expires_in`
+  (at most 300 seconds), `refresh_token`, `refresh_expires_in` (at most 86400
+  seconds or the key's earlier expiry). Keep both in the service backend's
+  protected session store, never in localStorage, URLs, frontend JS or logs.
+- The key-origin JWT has issuer `laisky-sso-api-key`, exact singleton
+  `aud=[client_id]`, `sub == uid` canonical public SSO UUID, `token_id`
+  OneAPI key UUID, `scope=client_id+":access"`, `sid` grant identifier,
+  `iat`, `exp`, `jti`. A migrated SSO UID may differ from the underlying
+  OneAPI UUID; always use the verified SSO UID for tenancy. Neither the signature
+  nor the issuer matches ordinary SSO.
+- Backend `POST /sso/api-key/introspect`: Authorization bearer access token and
+  JSON `{"client_id":"metube"}` yields
+  `{"active":true,"uid":"<sso-uid>","token_id":"<key-id>","scope":"metube:access","expires_in":<seconds>}`
+  only after validating the signature, audience, scope, live Redis grant and
+  current authoritative owner/key. Unknown, disabled, expired, deleted and
+  changed-owner credentials fail closed; storage/authority outage cannot
+  authorize a request. Never accept scoped credentials on another audience.
+- Backend `POST /sso/api-key/refresh`: current opaque refresh bearer and the
+  same client body returns a new access/refresh pair. Rotation is an atomic
+  compare-and-swap; only one concurrent attempt wins. Serialize refreshes in
+  the application session; if a legitimate concurrent request loses, reuse the
+  winner held in the protected server session. Lost/replayed references cannot
+  be recovered by the issuer or extend expiry; the user reauthenticates when
+  necessary. No background reuse or storage of the raw API key.
+- Backend `POST /sso/api-key/revoke`: current refresh bearer with the same
+  client body revokes the active grant (204). On logout or successful explicit
+  key switch, invalidate the replaced grant and rotate the local application
+  session; preserve data ownership by UID, not key ID. A different account's
+  UID creates a separate tenant, never implicitly merges data.
+
+All key-origin routes reject browser Origin for server-only operations, suppress
+caching, use bounded request bodies and never follow redirects to the OneAPI
+authority. Existing MCP tenants remain deliberately key-specific: this new
+identity assertion neither mutates nor refreshes the MCP verdict cache, and
+does not authorize paid calls with exhausted balances. The identity assertion
+never debits funds. Each free application's usage/audit policy stays separate
+from auth and may not reuse a scoped SSO token as an API key.
+
+Rollout order: deploy the qualified additive OneAPI endpoint first; publish
+GraphQL source/issuer and independent key configuration; register only the
+verified application callback, with matching ingress routes; qualify the app's
+local TLS/SSO pin and mandatory online grant checks; then enable the opt-in.
+All other clients and generic SSO signing material stay unchanged. No migration
+or merge of existing key-specific MCP namespaces.
+
 ### Development callbacks
 
 A developer who signs in through the production issuer from a LAN or tailnet address (for

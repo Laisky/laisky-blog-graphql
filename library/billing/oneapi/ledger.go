@@ -20,6 +20,8 @@ const (
 	// RouteTokenBalance is GET /api/token/balance: API key validation,
 	// revalidation and the balance proxies.
 	RouteTokenBalance = "token_balance"
+	// RouteTokenIdentity is the read-only zero-cost SSO key proof.
+	RouteTokenIdentity = "token_identity"
 	// RouteTokenConsume is POST /api/token/consume: every tool call's charge
 	// or zero-cost usage report.
 	RouteTokenConsume = "token_consume"

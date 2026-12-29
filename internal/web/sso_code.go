@@ -53,7 +53,8 @@ type ssoCodeBindings struct {
 
 type ssoCodeRecord struct {
 	ssoCodeBindings
-	Token string `json:"token"`
+	Token  string `json:"token"`
+	APIKey bool   `json:"api_key,omitempty"`
 }
 
 type ssoTokenRequest struct {
@@ -67,6 +68,7 @@ type ssoTokenRequest struct {
 type ssoCodeHandler struct {
 	db       *redis.Client
 	validate func(*gin.Context, string) (time.Time, error)
+	key      ssoKeyAuthority
 }
 
 // registerSSOCodeRoutes mounts the single-use code handoff for Blog and the registered
@@ -75,6 +77,7 @@ func registerSSOCodeRoutes(engine *gin.Engine, prefix urlPrefixConfig, resolver 
 	var handler ssoCodeHandler
 	if resolver != nil && resolver.args.Rdb != nil && resolver.args.BlogSvc != nil {
 		handler.db = resolver.args.Rdb.GetDB().Client
+		handler.key = newSSOKeyAuthority(resolver.args.BlogSvc)
 		handler.validate = func(c *gin.Context, token string) (time.Time, error) {
 			expiry, err := validateSSOCodeToken(token)
 			if err != nil {
@@ -98,6 +101,7 @@ func registerSSOCodeRoutes(engine *gin.Engine, prefix urlPrefixConfig, resolver 
 	for _, path := range ssoRoutePaths(prefix, "/sso/token") {
 		engine.POST(path, handler.redeem)
 	}
+	handler.registerKeyRoutes(engine, prefix)
 }
 
 // ssoRoutePaths preserves the existing public-root proxy fallback without broad new aliases.
@@ -112,6 +116,18 @@ func ssoRoutePaths(prefix urlPrefixConfig, suffix string) []string {
 // ssoCodeTransport restricts origins and preflights only for the new scoped code endpoints.
 func ssoCodeTransport(prefix urlPrefixConfig) gin.HandlerFunc {
 	paths := make(map[string]bool)
+	serverOnly := make(map[string]bool)
+	for _, suffix := range []string{"/sso/api-key/code", "/sso/api-key/select", "/sso/api-key/list"} {
+		for _, path := range ssoRoutePaths(prefix, suffix) {
+			paths[path] = false
+		}
+	}
+	for _, suffix := range []string{"/sso/api-key/introspect", "/sso/api-key/refresh", "/sso/api-key/revoke"} {
+		for _, path := range ssoRoutePaths(prefix, suffix) {
+			paths[path] = false
+			serverOnly[path] = true
+		}
+	}
 	for _, path := range ssoRoutePaths(prefix, "/sso/code") {
 		paths[path] = false
 	}
@@ -134,6 +150,9 @@ func ssoCodeTransport(prefix urlPrefixConfig) gin.HandlerFunc {
 		allowed := origin == "" || loadSSORedirectPolicy(c).RedeemOriginAllowed(origin)
 		if !tokenEndpoint {
 			allowed = origin == "" || origin == ssoIssuerOrigin || origin == mcpIssuerOrigin
+		}
+		if serverOnly[c.Request.URL.Path] && origin != "" {
+			allowed = false
 		}
 		if !allowed {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{ssoErrorField: ssoInvalidRequest})
@@ -345,29 +364,45 @@ func (h ssoCodeHandler) issue(c *gin.Context) {
 		fail(http.StatusUnauthorized, ssoInvalidSession)
 		return
 	}
-	record, err := json.Marshal(ssoCodeRecord{bindings, token})
+	code, err := storeSSOCode(ctx, h.db, ssoCodeRecord{ssoCodeBindings: bindings, Token: token}, ttl)
 	if err != nil {
 		fail(http.StatusServiceUnavailable, ssoUnavailable)
 		return
 	}
-	for range 3 {
-		random := make([]byte, 32)
-		if _, err := rand.Read(random); err != nil {
-			break
-		}
-		code := base64.RawURLEncoding.EncodeToString(random)
-		inserted, err := h.db.SetNX(ctx, ssoredirect.CodeKeyPrefix(bindings.ClientID)+ssoDigest(code), record, ttl).Result()
-		if err != nil {
-			break
-		}
-		if !inserted {
-			continue
-		}
-		logger.Debug("issued scoped sso code")
-		c.JSON(http.StatusOK, gin.H{"code": code, "expires_in": int64(ttl.Seconds())})
-		return
+	logger.Debug("issued scoped sso code")
+	c.JSON(http.StatusOK, gin.H{"code": code, "expires_in": int64(ttl.Seconds())})
+}
+
+func newSSOReference() (string, error) {
+	b := make([]byte, 32)
+	_, err := rand.Read(b)
+	if err != nil {
+		return "", errors.Wrap(err, "generate scoped reference")
 	}
-	fail(http.StatusServiceUnavailable, ssoUnavailable)
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// storeSSOCode publishes the same bounded one-use PKCE record for ordinary and
+// key-origin SSO. The old record's JSON bytes remain unchanged.
+func storeSSOCode(ctx context.Context, db *redis.Client, record ssoCodeRecord, ttl time.Duration) (string, error) {
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return "", errors.Wrap(err, "encode sso code")
+	}
+	for range 3 {
+		code, err := newSSOReference()
+		if err != nil {
+			return "", errors.WithStack(err)
+		}
+		inserted, err := db.SetNX(ctx, ssoredirect.CodeKeyPrefix(record.ClientID)+ssoDigest(code), encoded, ttl).Result()
+		if err != nil {
+			return "", errors.Wrap(err, "store sso code")
+		}
+		if inserted {
+			return code, nil
+		}
+	}
+	return "", errors.New("could not allocate scoped sso code")
 }
 
 // consumeSSOCode validates the exact serialized record before deleting it in the same Redis execution.
@@ -436,6 +471,10 @@ func (h ssoCodeHandler) redeem(c *gin.Context) {
 		fail(http.StatusBadRequest, ssoInvalidGrant)
 		return
 	}
+	if record.APIKey && (c.GetHeader("Origin") != "" || !keyClientEnabled(policy, request.ClientID)) {
+		fail(http.StatusForbidden, ssoInvalidRequest)
+		return
+	}
 	consumed, err := h.db.Eval(ctx, consumeSSOCode, []string{key}, raw).Int()
 	if err != nil {
 		fail(http.StatusServiceUnavailable, ssoUnavailable)
@@ -443,6 +482,10 @@ func (h ssoCodeHandler) redeem(c *gin.Context) {
 	}
 	if consumed != 1 {
 		fail(http.StatusBadRequest, ssoInvalidGrant)
+		return
+	}
+	if record.APIKey {
+		h.redeemKeyCode(c, request, record)
 		return
 	}
 	expiry, err := h.validate(c, record.Token)
