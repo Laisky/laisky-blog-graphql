@@ -333,14 +333,7 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 			if err := admitReceipt(); err != nil {
 				return err
 			}
-			remaining := int64(maxAtomicWorkBytes)
-			if s.settings.atomicWorkBytes > 0 {
-				remaining = min(remaining, s.settings.atomicWorkBytes)
-			}
-			if err := s.applyAtomicMutations(ctx, tx, auth, project, required, &remaining); err != nil {
-				return err
-			}
-			return s.tryAtomicOptional(ctx, tx, auth, project, optional, &remaining)
+			return s.applyPreparedAtomicMutations(ctx, tx, auth, project, required, optional)
 		}
 		if guard == nil {
 			err = apply()
@@ -357,6 +350,17 @@ func (s *Service) commitAtomic(ctx context.Context, auth AuthContext, project, r
 		}
 		return recordAtomicOutcome(ctx, tx, auth, project, requestID, digest)
 	})
+}
+
+func (s *Service) applyPreparedAtomicMutations(ctx context.Context, tx *sql.Tx, auth AuthContext, project string, required, optional []AtomicMutation) error {
+	remaining := int64(maxAtomicWorkBytes)
+	if s.settings.atomicWorkBytes > 0 {
+		remaining = min(remaining, s.settings.atomicWorkBytes)
+	}
+	if err := s.applyAtomicMutations(ctx, tx, auth, project, required, &remaining); err != nil {
+		return err
+	}
+	return s.tryAtomicOptional(ctx, tx, auth, project, optional, &remaining)
 }
 
 func validAtomicRequestID(value string) bool {
@@ -451,7 +455,7 @@ func (s *Service) validateAtomicMutations(root string, mutations []AtomicMutatio
 		if op.Path != root && !strings.HasPrefix(op.Path, root+"/") {
 			return NewError(ErrCodePermissionDenied, "mutation is outside the atomic namespace", false)
 		}
-		if op.Operation == "delete" {
+		if op.Operation == string(FileOperationDelete) {
 			if op.Content != "" || op.Offset != 0 {
 				return NewError(ErrCodeInvalidArgument, "delete does not take content or offset", false)
 			}
@@ -515,7 +519,7 @@ func (s *Service) applyAtomicMutations(ctx context.Context, tx *sql.Tx, auth Aut
 		if err := s.chargeAtomicWork(ctx, tx, auth, project, op, remaining); err != nil {
 			return err
 		}
-		if op.Operation == "delete" {
+		if op.Operation == string(FileOperationDelete) {
 			if err := s.softDeletePathsTx(ctx, tx, auth, project, []string{op.Path}, s.clock(), true); err != nil {
 				return err
 			}
@@ -547,7 +551,7 @@ func (s *Service) chargeAtomicWork(ctx context.Context, tx *sql.Tx, auth AuthCon
 		auth.APIKeyHash, project, op.Path).Scan(&previous)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if op.Operation == "delete" {
+		if op.Operation == string(FileOperationDelete) {
 			if _, err := s.deleteTargetsTx(ctx, tx, auth.APIKeyHash, project, op.Path, false, false); err != nil {
 				return err
 			}
