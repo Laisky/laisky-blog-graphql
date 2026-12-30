@@ -81,7 +81,7 @@ one-api limits its `/api` group per client address (`GLOBAL_API_RATE_LIMIT`, def
 | Call | Route | Budget at this server |
 | --- | --- | --- |
 | Validation, revalidation | `GET /api/token/balance` | `UpstreamGate` (source → global, or the revalidation reserve) + ledger |
-| Scoped SSO identity proof | `GET /api/token/identity` | Shared `AdmitIdentityCall` admission and ledger; separate identity evidence, no MCP verdict or quota update |
+| Scoped SSO identity proof | Existing `GET /api/token/balance` | Shared `VerifyFreshKey` admission and ledger; fresh normal key eligibility, then existing SSO repository identity mapping; no MCP cache or quota update |
 | Balance proxy, `ValidateOneapiAPIKey` | `GET /api/token/balance` | `UpstreamGate` (source → global) + ledger |
 | Tool charges and zero-cost usage reports (MCP and GraphQL), ArweaveUpload, Telegram uploads | `POST /api/token/consume` | Recorded in the ledger; never refused locally, because the work already ran |
 | Embeddings, rerank, Responses (file index), memory heuristic | `/v1/...` relay | Per token at one-api; not in the ledger |

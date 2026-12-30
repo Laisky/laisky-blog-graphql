@@ -94,7 +94,7 @@ func (h ssoCodeHandler) redeemKeyCode(c *gin.Context, request ssoTokenRequest, r
 		keyFailure(c, http.StatusBadRequest)
 		return
 	}
-	identity, err := h.key.resolve(c.Request.Context(), claims.TokenID, "", claims.UID)
+	identity, err := h.key.resolve(c.Request.Context(), claims.TokenID, claims.UID)
 	if err != nil {
 		keyAuthorityFailure(c, err)
 		return
@@ -158,7 +158,7 @@ func (h ssoCodeHandler) liveKeyGrant(ctx context.Context, sid, clientID string) 
 		!canonicalAPIKeyUUID(grant.UID) || !canonicalAPIKeyUUID(grant.TokenID) || !validSSOEntropy(grant.RefreshDigest) {
 		return ssoKeyGrant{}, "", errors.New("invalid grant")
 	}
-	identity, err := h.key.resolve(ctx, grant.TokenID, "", grant.UID)
+	identity, err := h.key.resolve(ctx, grant.TokenID, grant.UID)
 	if err != nil {
 		return ssoKeyGrant{}, "", errors.WithStack(err)
 	}

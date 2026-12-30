@@ -2,17 +2,36 @@ package auth
 
 import (
 	"context"
+	"strings"
 
-	"github.com/Laisky/laisky-blog-graphql/library/billing/oneapi"
+	"github.com/Laisky/errors/v2"
 )
 
-// AdmitIdentityCall shares the exact configured authority's per-source,
-// global, concurrency and OneAPI egress budgets for a zero-cost SSO identity
-// proof. It never reads or mutates MCP verdicts, which are quota-sensitive.
-// In particular an exhausted-but-live SSO key cannot refresh MCP acceptance.
-func (a *Authenticator) AdmitIdentityCall(ctx context.Context, baseURL string) (func(), error) {
-	if a == nil || a.gate == nil || !a.ObservesAuthority(baseURL) {
-		return nil, throttled(nil, "identity authority is not the configured authority")
+// VerifyFreshKey uses the existing quota-aware authority and shared admission
+// budget, but neither reads nor refreshes the MCP verdict or balance caches.
+// Restricted SSO login must get a current authority verdict without changing
+// the existing MCP tenant or authentication policy.
+func (a *Authenticator) VerifyFreshKey(ctx context.Context, key string) error {
+	candidate, err := a.parseCandidate("Bearer " + key)
+	if err != nil {
+		return errors.WithStack(err)
 	}
-	return a.gate.admitRoute(ctx, callNewKey, oneapi.RouteTokenIdentity)
+	if candidate.APIKey != key {
+		return errors.WithStack(ErrInvalidAuthorization)
+	}
+	validator, ok := a.validator.(BalanceValidator)
+	if !ok || a.gate == nil || !strings.HasPrefix(a.authority, "https://") {
+		return errors.WithStack(ErrValidationUnavailable)
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.opts.Timeout)
+	defer cancel()
+	release, err := a.gate.admit(ctx, callNewKey)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer release()
+	if _, err := validator.FetchBalance(ctx, candidate.APIKey); err != nil {
+		return errors.WithStack(err)
+	}
+	return nil
 }

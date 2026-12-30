@@ -112,24 +112,11 @@ func appendAlertURLIdentity(parts []string, fields map[string]json.RawMessage) (
 	hasRoute := alertString(fields, "route") != "" || alertString(fields, "http.route") != ""
 	hasTarget := alertString(fields, "target_hostname") != "" || alertString(fields, "final_hostname") != ""
 	if parsed.IsAbs() || parsed.Host != "" {
-		scheme := strings.ToLower(parsed.Scheme)
-		host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
-		if (scheme != "http" && scheme != "https") || host == "" || len(host) > 253 || strings.ContainsAny(host, " \t\r\n%") {
+		var ok bool
+		parts, ok = appendAlertAuthority(parts, parsed)
+		if !ok {
 			return nil, false
 		}
-		port := parsed.Port()
-		if port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n <= 0 || n > 65535 {
-				return nil, false
-			}
-			if (scheme == "http" && n == 80) || (scheme == "https" && n == 443) {
-				port = ""
-			} else {
-				port = strconv.Itoa(n)
-			}
-		}
-		parts = append(parts, "url_scheme", scheme, "url_target", host, "url_port", port)
 	} else if !strings.HasPrefix(parsed.Path, "/") {
 		return nil, false
 	}
@@ -142,6 +129,28 @@ func appendAlertURLIdentity(parts []string, fields map[string]json.RawMessage) (
 		}
 		parts = append(parts, "route", "/api/status")
 	}
+	return parts, true
+}
+
+func appendAlertAuthority(parts []string, parsed *url.URL) ([]string, bool) {
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if (scheme != "http" && scheme != "https") || host == "" || len(host) > 253 || strings.ContainsAny(host, " \t\r\n%") {
+		return nil, false
+	}
+	port := parsed.Port()
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n <= 0 || n > 65535 {
+			return nil, false
+		}
+		if (scheme == "http" && n == 80) || (scheme == "https" && n == 443) {
+			port = ""
+		} else {
+			port = strconv.Itoa(n)
+		}
+	}
+	parts = append(parts, "url_scheme", scheme, "url_target", host, "url_port", port)
 	return parts, true
 }
 

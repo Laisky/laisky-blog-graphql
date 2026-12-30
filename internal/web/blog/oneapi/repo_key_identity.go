@@ -2,14 +2,14 @@ package oneapi
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Laisky/errors/v2"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
-
-const tokenStatusExhausted = 4
 
 var (
 	// ErrKeyIdentityDenied represents a missing, disabled, expired or differently owned credential.
@@ -38,27 +38,44 @@ func canonicalID(value string) bool {
 	return err == nil && id != uuid.Nil && id.String() == value
 }
 
-// ResolveKeyIdentity re-reads the durable key, owner and SSO link for every
-// restricted-session request. At initial exchange, upstreamOwnerUUID is the
-// verified assertion from OneAPI's zero-cost identity endpoint; on subsequent
-// calls, expectedUID binds the already-issued session. These two modes cannot
-// be confused or infer ownership from an API key digest.
-func (r *Repo) ResolveKeyIdentity(ctx context.Context, tokenID, upstreamOwnerUUID, expectedUID string) (KeyIdentity, error) {
-	if r == nil || r.db == nil || !canonicalID(tokenID) ||
-		(upstreamOwnerUUID == "") == (expectedUID == "") ||
-		(upstreamOwnerUUID != "" && !canonicalID(upstreamOwnerUUID)) ||
-		(expectedUID != "" && !canonicalID(expectedUID)) {
+// ResolvePresentedKey maps a key already verified by the normal OneAPI
+// authority to its canonical SSO identity using the existing shared repository.
+// The lookup does not return any key secret or log the credential parameter.
+func (r *Repo) ResolvePresentedKey(ctx context.Context, key string) (KeyIdentity, error) {
+	raw := strings.TrimPrefix(key, "sk-")
+	if r == nil || r.db == nil || len(raw) != 48 || strings.IndexFunc(raw, func(c rune) bool {
+		return !strings.ContainsRune(randomCharset, c)
+	}) >= 0 {
 		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
 	}
 	var token oneAPIToken
-	if err := r.db.WithContext(ctx).Model(&oneAPIToken{}).Select("id,uuid,user_id,user_uuid,status,subnet,expired_time").Where("uuid = ?", tokenID).Take(&token).Error; err != nil {
+	if err := r.db.Session(&gorm.Session{Logger: gormlogger.Discard}).WithContext(ctx).
+		Model(&oneAPIToken{}).Select(keyIdentityColumns).Where("key = ?", raw).Take(&token).Error; err != nil {
 		return KeyIdentity{}, keyIdentityReadError(err)
 	}
-	// Identity grants admit exhausted monetary quota, but cannot expand
-	// disabled, expired or source-network-restricted credentials.
-	now := time.Now().UTC()
-	if token.ID <= 0 || token.UserID <= 0 || token.UUID != tokenID ||
-		!eligibleKey(token, now) {
+	return r.resolveKey(ctx, token, "")
+}
+
+const keyIdentityColumns = "id,uuid,user_id,user_uuid,status,subnet,expired_time,remain_quota,unlimited_quota"
+
+// ResolveKeyIdentity rechecks a selected or already-issued credential against
+// the signed SSO UID. A raw key is not needed for the ongoing grant.
+func (r *Repo) ResolveKeyIdentity(ctx context.Context, tokenID, expectedUID string) (KeyIdentity, error) {
+	if r == nil || r.db == nil || !canonicalID(tokenID) || !canonicalID(expectedUID) {
+		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
+	}
+	var token oneAPIToken
+	if err := r.db.WithContext(ctx).Model(&oneAPIToken{}).Select(keyIdentityColumns).Where("uuid = ?", tokenID).Take(&token).Error; err != nil {
+		return KeyIdentity{}, keyIdentityReadError(err)
+	}
+	if token.UUID != tokenID {
+		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
+	}
+	return r.resolveKey(ctx, token, expectedUID)
+}
+
+func (r *Repo) resolveKey(ctx context.Context, token oneAPIToken, expectedUID string) (KeyIdentity, error) {
+	if token.ID <= 0 || token.UserID <= 0 || !canonicalID(token.UUID) || !eligibleKey(token, time.Now().UTC()) {
 		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
 	}
 	var owner User
@@ -66,8 +83,7 @@ func (r *Repo) ResolveKeyIdentity(ctx context.Context, tokenID, upstreamOwnerUUI
 		return KeyIdentity{}, keyIdentityReadError(err)
 	}
 	if owner.Status != StatusEnabled || !canonicalID(owner.UUID) ||
-		(token.UserUUID != nil && *token.UserUUID != "" && *token.UserUUID != owner.UUID) ||
-		(upstreamOwnerUUID != "" && owner.UUID != upstreamOwnerUUID) {
+		(token.UserUUID != nil && *token.UserUUID != "" && *token.UserUUID != owner.UUID) {
 		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
 	}
 	var link *SSOUserLink
@@ -108,7 +124,7 @@ func (r *Repo) ListNamedKeys(ctx context.Context, userID int) ([]NamedKey, error
 		return nil, errors.New("identity unavailable")
 	}
 	var rows []oneAPIToken
-	if err := r.db.WithContext(ctx).Model(&oneAPIToken{}).Select("uuid,name,status,subnet,expired_time").Where("user_id = ?", userID).Order("id").Limit(1001).Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&oneAPIToken{}).Select("uuid,name,status,subnet,expired_time,remain_quota,unlimited_quota").Where("user_id = ?", userID).Order("id").Limit(1001).Find(&rows).Error; err != nil {
 		return nil, errors.New("key list unavailable")
 	}
 	if len(rows) > 1000 {
@@ -127,7 +143,7 @@ func (r *Repo) ListNamedKeys(ctx context.Context, userID int) ([]NamedKey, error
 }
 
 func eligibleKey(token oneAPIToken, now time.Time) bool {
-	return (token.Status == tokenStatusEnabled || token.Status == tokenStatusExhausted) &&
+	return token.Status == tokenStatusEnabled && (token.UnlimitedQuota || token.RemainQuota > 0) &&
 		(token.Subnet == nil || *token.Subnet == "") &&
 		(token.ExpiredTime == -1 || token.ExpiredTime > now.Unix())
 }

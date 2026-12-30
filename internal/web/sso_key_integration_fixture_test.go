@@ -29,6 +29,7 @@ import (
 
 	"github.com/Laisky/errors/v2"
 
+	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	blogmodel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
 	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/jwt"
@@ -120,7 +121,7 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 		require.NoError(t, actualRepo.ImportLegacyUserLink(t.Context(), authority.FirstOwnerID, legacyUID, blogmodel.SyntheticObjectID(authority.FirstOwnerID)))
 		first = fixtureIdentity{authority.FirstOwnerUUID, legacyUID, authority.FirstKeyID}
 		second = fixtureIdentity{first.owner, first.uid, authority.SecondKeyID}
-		otherProof, err := actualRepo.ResolveKeyIdentity(t.Context(), authority.OtherKeyID, authority.OtherOwnerUUID, "")
+		otherProof, err := actualRepo.ResolvePresentedKey(t.Context(), authority.OtherKey)
 		require.NoError(t, err)
 		other = fixtureIdentity{authority.OtherOwnerUUID, otherProof.UID, authority.OtherKeyID}
 		keys = map[string]fixtureIdentity{authority.FirstKey: first, authority.SecondKey: second, authority.OtherKey: other}
@@ -128,21 +129,21 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 	var mu sync.RWMutex
 	revoked := map[string]bool{}
 	h := ssoCodeHandler{db: db, validate: func(_ *gin.Context, token string) (time.Time, error) { return validateSSOCodeToken(token) }, key: ssoKeyAuthority{
-		authenticate: func(_ context.Context, key string) (string, string, error) {
+		authenticate: func(_ context.Context, key string) (blogoneapi.KeyIdentity, error) {
 			fixture, ok := keys[key]
 			if !ok {
-				return "", "", errors.WithStack(blogoneapi.ErrKeyIdentityDenied)
+				return blogoneapi.KeyIdentity{}, errors.WithStack(blogoneapi.ErrKeyIdentityDenied)
 			}
-			return fixture.owner, fixture.id, nil
+			return blogoneapi.KeyIdentity{UID: fixture.uid, TokenID: fixture.id}, nil
 		},
-		resolve: func(_ context.Context, id, owner, uid string) (blogoneapi.KeyIdentity, error) {
+		resolve: func(_ context.Context, id, uid string) (blogoneapi.KeyIdentity, error) {
 			mu.RLock()
 			defer mu.RUnlock()
 			if revoked[id] {
 				return blogoneapi.KeyIdentity{}, errors.WithStack(blogoneapi.ErrKeyIdentityDenied)
 			}
 			for _, fi := range keys {
-				if id == fi.id && ((owner == fi.owner && uid == "") || (uid == fi.uid && owner == "")) {
+				if id == fi.id && uid == fi.uid {
 					return blogoneapi.KeyIdentity{UID: fi.uid, TokenID: fi.id}, nil
 				}
 			}
@@ -163,8 +164,18 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 		},
 	}}
 	if actualRepo != nil {
-		h.key.authenticate = func(ctx context.Context, key string) (string, string, error) {
-			return fetchKeyIdentity(ctx, actualURL, key, actualClient)
+		validator, err := mcpauth.NewOneAPITokenValidator(actualURL, actualClient)
+		require.NoError(t, err)
+		authenticator, err := mcpauth.NewAuthenticator(validator, mcpauth.AuthenticatorOptions{})
+		require.NoError(t, err)
+		h.key.authenticate = func(ctx context.Context, key string) (blogoneapi.KeyIdentity, error) {
+			if err := authenticator.VerifyFreshKey(ctx, key); err != nil {
+				if mcpauth.IsUnavailable(err) {
+					return blogoneapi.KeyIdentity{}, errors.WithStack(blogoneapi.ErrKeyIdentityUnavailable)
+				}
+				return blogoneapi.KeyIdentity{}, errors.WithStack(blogoneapi.ErrKeyIdentityDenied)
+			}
+			return actualRepo.ResolvePresentedKey(ctx, key)
 		}
 		h.key.resolve = actualRepo.ResolveKeyIdentity
 		h.key.list = actualRepo.ListNamedKeys

@@ -61,22 +61,22 @@ func TestSSOAPIKeyLifecycle(t *testing.T) {
 		db = redis.NewClient(&redis.Options{Addr: store.Addr()})
 	}
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	owner, first, second := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	first, second := uuid.NewString(), uuid.NewString()
 	uid := ssoTestUID
 	otherUID := uuid.NewString()
 	const testKey = "local-fixture-key-one"
 	var inactive atomic.Bool
 	var authorityCount atomic.Int32
 	handler := ssoCodeHandler{db: db, validate: func(_ *gin.Context, token string) (time.Time, error) { return validateSSOCodeToken(token) }, key: ssoKeyAuthority{
-		authenticate: func(_ context.Context, key string) (string, string, error) {
+		authenticate: func(_ context.Context, key string) (blogoneapi.KeyIdentity, error) {
 			authorityCount.Add(1)
 			if key == testKey {
-				return owner, first, nil
+				return blogoneapi.KeyIdentity{UID: uid, TokenID: first}, nil
 			}
-			return "", "", errors.New("key refused")
+			return blogoneapi.KeyIdentity{}, errors.New("key refused")
 		},
-		resolve: func(_ context.Context, key, verifiedOwner, expectedUID string) (blogoneapi.KeyIdentity, error) {
-			if inactive.Load() || (key != first && key != second) || (verifiedOwner != owner && expectedUID != uid) {
+		resolve: func(_ context.Context, key, expectedUID string) (blogoneapi.KeyIdentity, error) {
+			if inactive.Load() || (key != first && key != second) || expectedUID != uid {
 				return blogoneapi.KeyIdentity{}, errors.New("denied")
 			}
 			return blogoneapi.KeyIdentity{UID: uid, TokenID: key}, nil

@@ -270,9 +270,12 @@ add it to the five registered callback query fields.
 - `POST /sso/api-key/code`: the issuer page supplies the presented API key only
   as its Authorization bearer, with the same five-field JSON binding as
   `/sso/code`. The GQ backend consults the configured canonical HTTPS OneAPI
-  `GET /api/token/identity` using the existing authority admission budget.
-  Exhausted monetary quota does not make a zero-cost identity assertion invalid;
-  disabled, revoked, expired, unknown, banned or network-bound credentials fail.
+  `GET /api/token/balance` using the existing authority admission budget and
+  a fresh, uncached verdict. The SSO repository then resolves the exact key
+  to its current owner and canonical SSO UID without returning the key secret.
+  The ordinary key eligibility policy is unchanged: disabled, revoked, expired,
+  unknown, exhausted, banned or network-bound credentials fail; no positive
+  download charge is introduced.
   The result is only the short single-use code; no key or token is put in a URL.
 - `POST /sso/api-key/list`: ordinary SSO bearer plus empty JSON object returns
   `{"keys":[{"id":"<uuid>","name":"<label>","available":true}]}`, metadata only,
@@ -322,13 +325,14 @@ add it to the five registered callback query fields.
 All key-origin routes reject browser Origin for server-only operations, suppress
 caching, use bounded request bodies and never follow redirects to the OneAPI
 authority. Existing MCP tenants remain deliberately key-specific: this new
-identity assertion neither mutates nor refreshes the MCP verdict cache, and
-does not authorize paid calls with exhausted balances. The identity assertion
-never debits funds. Each free application's usage/audit policy stays separate
+identity proof neither mutates nor refreshes the MCP verdict or balance caches.
+A fresh normal OneAPI check and the existing SSO repository are used instead
+of a new OneAPI endpoint; the key remains subject to normal eligibility.
+The identity proof never debits funds. Each free application's usage/audit policy stays separate
 from auth and may not reuse a scoped SSO token as an API key.
 
-Rollout order: deploy the qualified additive OneAPI endpoint first; publish
-GraphQL source/issuer and independent key configuration; register only the
+Rollout order: qualify against the existing OneAPI authentication contract;
+publish GraphQL source/issuer and independent key configuration; register only the
 verified application callback, with matching ingress routes; qualify the app's
 local TLS/SSO pin and mandatory online grant checks; then enable the opt-in.
 All other clients and generic SSO signing material stay unchanged. No migration

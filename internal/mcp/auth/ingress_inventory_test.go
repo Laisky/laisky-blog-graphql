@@ -57,7 +57,6 @@ var (
 	}
 	// oneapiRESTCallers build a request to one-api's per-IP-limited /api group.
 	oneapiRESTCallers = map[string]string{
-		"internal/web/sso_key_authority.go":     "GET /api/token/identity, admitted by the shared UpstreamGate without changing MCP verdicts",
 		"internal/mcp/auth/oneapi_validator.go": "GET /api/token/balance, admitted by UpstreamGate and recorded in the ledger",
 		"library/billing/oneapi/oneapi.go":      "POST /api/token/consume, recorded in oneapi.CallLedger",
 	}

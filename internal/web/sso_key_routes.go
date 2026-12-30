@@ -112,12 +112,7 @@ func (h ssoCodeHandler) issueKeyCode(c *gin.Context) {
 			keyFailure(c, http.StatusServiceUnavailable)
 			return
 		}
-		owner, tokenID, err := h.key.authenticate(c.Request.Context(), key)
-		if err != nil {
-			keyAuthorityFailure(c, err)
-			return
-		}
-		identity, err := h.key.resolve(c.Request.Context(), tokenID, owner, "")
+		identity, err := h.key.authenticate(c.Request.Context(), key)
 		if err != nil {
 			keyAuthorityFailure(c, err)
 			return
@@ -153,7 +148,7 @@ func (h ssoCodeHandler) selectKeyCode(c *gin.Context) {
 			keyFailure(c, http.StatusUnauthorized)
 			return
 		}
-		identity, err := h.key.resolve(c.Request.Context(), request.TokenID, "", user.UID)
+		identity, err := h.key.resolve(c.Request.Context(), request.TokenID, user.UID)
 		if err != nil {
 			keyAuthorityFailure(c, err)
 			return

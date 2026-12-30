@@ -100,10 +100,6 @@ func newUpstreamGate(opts AuthenticatorOptions) *UpstreamGate {
 // refused at once, without waiting. The returned release frees the slot.
 // Every refusal matches ErrUpstreamThrottled.
 func (g *UpstreamGate) admit(ctx context.Context, class callClass) (func(), error) {
-	return g.admitRoute(ctx, class, oneapi.RouteTokenBalance)
-}
-
-func (g *UpstreamGate) admitRoute(ctx context.Context, class callClass, route string) (func(), error) {
 	source := g.sources.resolve(ctx)
 	if budget := g.refusal(source, class, g.now()); budget != "" {
 		observeGateRefusal(budget)
@@ -116,7 +112,7 @@ func (g *UpstreamGate) admitRoute(ctx context.Context, class callClass, route st
 		return nil, throttled(ctx.Err(), "wait for a one-api call slot")
 	}
 	release := func() { <-g.slots }
-	if budget := g.chargeRoute(source, class, g.now(), route); budget != "" {
+	if budget := g.charge(source, class, g.now()); budget != "" {
 		// Another caller took the last token while this one waited.
 		release()
 		observeGateRefusal(budget)
@@ -147,15 +143,11 @@ func (g *UpstreamGate) refusal(source sourceBudget, class callClass, now time.Ti
 // call in the one-api window. It returns the refusing budget, or "" once the
 // call is charged. A refused call keeps every token it had reserved.
 func (g *UpstreamGate) charge(source sourceBudget, class callClass, now time.Time) string {
-	return g.chargeRoute(source, class, now, oneapi.RouteTokenBalance)
-}
-
-func (g *UpstreamGate) chargeRoute(source sourceBudget, class callClass, now time.Time, route string) string {
 	g.charging.Lock()
 	defer g.charging.Unlock()
 	if class == callRevalidation && g.revalidation != nil {
 		if reservation, ok := reserveNow(g.revalidation, now); ok {
-			if g.ledger.TryRecord(now, route, g.windowLimit) {
+			if g.ledger.TryRecord(now, oneapi.RouteTokenBalance, g.windowLimit) {
 				return ""
 			}
 			reservation.CancelAt(now)
@@ -172,7 +164,7 @@ func (g *UpstreamGate) chargeRoute(source sourceBudget, class callClass, now tim
 		sourceReservation.CancelAt(now)
 		return refusalGlobal
 	}
-	if !g.ledger.TryRecord(now, route, g.windowLimit) {
+	if !g.ledger.TryRecord(now, oneapi.RouteTokenBalance, g.windowLimit) {
 		globalReservation.CancelAt(now)
 		sourceReservation.CancelAt(now)
 		return refusalWindow
