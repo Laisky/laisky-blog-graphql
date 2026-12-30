@@ -74,7 +74,8 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 	first := fixtureIdentity{uuid.NewString(), uuid.NewString(), uuid.NewString()}
 	second := fixtureIdentity{first.owner, first.uid, uuid.NewString()}
 	other := fixtureIdentity{uuid.NewString(), uuid.NewString(), uuid.NewString()}
-	keys := map[string]fixtureIdentity{"synthetic-key-first": first, "synthetic-key-second": second, "synthetic-key-other": other}
+	firstAPIKey, secondAPIKey, otherAPIKey := "synthetic-key-first", "synthetic-key-second", "synthetic-key-other"
+	keys := map[string]fixtureIdentity{firstAPIKey: first, secondAPIKey: second, otherAPIKey: other}
 	var actualRepo *blogoneapi.Repo
 	var actualClient *http.Client
 	var actualURL string
@@ -124,7 +125,8 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 		otherProof, err := actualRepo.ResolvePresentedKey(t.Context(), authority.OtherKey)
 		require.NoError(t, err)
 		other = fixtureIdentity{authority.OtherOwnerUUID, otherProof.UID, authority.OtherKeyID}
-		keys = map[string]fixtureIdentity{authority.FirstKey: first, authority.SecondKey: second, authority.OtherKey: other}
+		firstAPIKey, secondAPIKey, otherAPIKey = authority.FirstKey, authority.SecondKey, authority.OtherKey
+		keys = map[string]fixtureIdentity{firstAPIKey: first, secondAPIKey: second, otherAPIKey: other}
 	}
 	var mu sync.RWMutex
 	revoked := map[string]bool{}
@@ -265,7 +267,7 @@ func TestSSOKeyIntegrationFixture(t *testing.T) {
 	certPath := filepath.Join(dir, "tls.pem")
 	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600))
 	data, err := json.Marshal(map[string]any{
-		"tls_ca_file": certPath, "first_api_key": "synthetic-key-first", "second_api_key": "synthetic-key-second", "other_api_key": "synthetic-key-other",
+		"tls_ca_file": certPath, "first_api_key": firstAPIKey, "second_api_key": secondAPIKey, "other_api_key": otherAPIKey,
 
 		"url": srv.URL, "tls_certificate_pem": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})),
 		"ordinary_public_key": ordinary, "scoped_public_key": scoped, "username_token": usernameToken,
