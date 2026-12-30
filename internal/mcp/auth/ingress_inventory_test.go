@@ -50,12 +50,14 @@ var (
 		"internal/library/search/service.go":              "GraphQL WebFetch/WebSearch: FromContextOrHeader",
 		"internal/web/arweave/controller/arweave.go":      "GraphQL ArweaveUpload: blog JWT, else FromContextOrHeader before the consume",
 		"internal/web/blog/service/posts.go":              "blog SSO JWT bearer, verified by signature (not an API key)",
+		"internal/web/sso_key_routes.go":                  "Scoped SSO: bounded API key → authoritative identity proof and shared admission; ordinary/scoped bearer verified by its own issuer",
 		"internal/web/sso_code.go":                        "SSO code exchange and userinfo: SSO bearer verified by signature (not an API key)",
 		"internal/web/generated.go":                       "gqlgen decodes api_key arguments: ValidateOneapiAPIKey (Authenticator.Balance), retired GeneralAddLLMStormTask (ignored)",
 		"cmd/api.go":                                      "platform search-engine keys read from configuration, not caller credentials",
 	}
 	// oneapiRESTCallers build a request to one-api's per-IP-limited /api group.
 	oneapiRESTCallers = map[string]string{
+		"internal/web/sso_key_authority.go":     "GET /api/token/identity, admitted by the shared UpstreamGate without changing MCP verdicts",
 		"internal/mcp/auth/oneapi_validator.go": "GET /api/token/balance, admitted by UpstreamGate and recorded in the ledger",
 		"library/billing/oneapi/oneapi.go":      "POST /api/token/consume, recorded in oneapi.CallLedger",
 	}

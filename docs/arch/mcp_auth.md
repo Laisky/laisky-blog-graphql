@@ -70,6 +70,7 @@ Every entrypoint that reads a credential, and the call that authenticates it. `T
 | Telegram ask_user answers | Telegram sender + binding | delegated principal `askuser.NewTelegramAnswerer` (no key, never verified) |
 | Blog posts (`internal/web/blog/service/posts.go`) | SSO JWT bearer | JWT signature (not an API key) |
 | SSO code exchange and userinfo (`internal/web/sso_code.go`) | SSO bearer | SSO token signature (not an API key) |
+| Scoped SSO key routes (`internal/web/sso_key_routes.go`) | Bounded API key or issuer-specific bearer | Direct authoritative key identity proof via shared admission for API key login; separate ordinary or scoped SSO validation for other operations. No MCP verdict issued. |
 
 Keys used later without a request: the file index worker reuses the caller's key from an encrypted envelope in the FileIO database's `kv` table within `credential_cache_ttl_seconds`; Telegram uploads reuse the bound key. Both only send the key to one-api, whose `TokenAuth` refuses it once revoked.
 
@@ -80,6 +81,7 @@ one-api limits its `/api` group per client address (`GLOBAL_API_RATE_LIMIT`, def
 | Call | Route | Budget at this server |
 | --- | --- | --- |
 | Validation, revalidation | `GET /api/token/balance` | `UpstreamGate` (source → global, or the revalidation reserve) + ledger |
+| Scoped SSO identity proof | `GET /api/token/identity` | Shared `AdmitIdentityCall` admission and ledger; separate identity evidence, no MCP verdict or quota update |
 | Balance proxy, `ValidateOneapiAPIKey` | `GET /api/token/balance` | `UpstreamGate` (source → global) + ledger |
 | Tool charges and zero-cost usage reports (MCP and GraphQL), ArweaveUpload, Telegram uploads | `POST /api/token/consume` | Recorded in the ledger; never refused locally, because the work already ran |
 | Embeddings, rerank, Responses (file index), memory heuristic | `/v1/...` relay | Per token at one-api; not in the ledger |

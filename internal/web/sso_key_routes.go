@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Laisky/laisky-blog-graphql/internal/library/ssoredirect"
+	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/jwt"
 )
@@ -94,6 +95,10 @@ func keyFailure(c *gin.Context, status int) {
 func (h ssoCodeHandler) issueKeyCode(c *gin.Context) {
 	var bindings ssoCodeBindings
 	readKeyRequest(c, &bindings, func(key string) {
+		if len(key) > mcpauth.MaxAPIKeyLength {
+			keyFailure(c, http.StatusUnauthorized)
+			return
+		}
 		policy := loadSSORedirectPolicy(c)
 		if !validSSOBindings(policy, bindings) || !keyClientEnabled(policy, bindings.ClientID) {
 			keyFailure(c, http.StatusBadRequest)

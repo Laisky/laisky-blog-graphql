@@ -25,6 +25,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	mcpauth "github.com/Laisky/laisky-blog-graphql/internal/mcp/auth"
 	blogmodel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
 	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/jwt"
@@ -130,6 +131,9 @@ func TestSSOAPIKeyLifecycle(t *testing.T) {
 	bad.RedirectURI = "https://other.laisky.com/callback"
 	require.Equal(t, 400, ssoFixtureRequest(router, "/sso/api-key/code", bad, testKey, "https://sso.laisky.com").Code)
 	require.Equal(t, int32(0), authorityCount.Load())
+	// Keys outside the shared input bound must not contact the identity authority.
+	require.Equal(t, http.StatusUnauthorized, ssoFixtureRequest(router, "/sso/api-key/code", binding, strings.Repeat("k", mcpauth.MaxAPIKeyLength+1), "https://sso.laisky.com").Code)
+	require.Zero(t, authorityCount.Load())
 	grant := prove("/sso/api-key/code", binding, testKey)
 	wrong := grant
 	wrong.Verifier = strings.Repeat("x", 43)
