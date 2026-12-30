@@ -330,13 +330,14 @@ interface SsoCodeRequest {
 }
 
 /** requestSsoCode exchanges the session for a single-use code without ever exposing the bearer in a URL. */
-async function requestSsoCode(request: SsoCodeRequest, token: string): Promise<string> {
-  const response = await fetch(publicApiPath('/sso/code'), {
+async function requestSsoCode(request: SsoCodeRequest, token: string, path = '/sso/code', selectedKey?: string): Promise<string> {
+  const response = await fetch(publicApiPath(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({
       client_id: request.clientId, redirect_uri: request.redirectUri, state: request.binding.state,
       code_challenge: request.binding.challenge, code_challenge_method: 'S256',
+      ...(selectedKey ? { token_id: selectedKey } : {}),
     }),
     redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
     signal: AbortSignal.timeout(10_000),
@@ -353,6 +354,27 @@ async function requestSsoCode(request: SsoCodeRequest, token: string): Promise<s
   callback.searchParams.set('sso_code', data.code);
   callback.searchParams.set('sso_state', request.binding.state);
   return callback.toString();
+}
+
+/** isSsoKeyLoginEnabled checks the same exact callback policy as normal code issuance. */
+export function isSsoKeyLoginEnabled(target: URL | null): boolean {
+  if (!target) return false;
+  try {
+    const plan = planSsoRedirect(target);
+    return plan.kind === 'client-code' && activePolicy.clients.some((client) => client.client_id === plan.clientId && client.api_key_login === true);
+  } catch { return false; }
+}
+
+/** The raw API key is sent only in the issuer-origin authorization header and
+ * the resulting URL carries only the single-use PKCE-bound code and state. */
+export async function buildSsoKeyRedirect(target: URL, credential: string, selectedKey?: string): Promise<string> {
+  if (!isSsoKeyLoginEnabled(target)) throw new Error('This service has not enabled API-key sign-in.');
+  const plan = planSsoRedirect(target);
+  if (plan.kind !== 'client-code') throw new Error('Invalid service sign-in.');
+  return requestSsoCode({
+    clientId: plan.clientId, redirectUri: plan.redirectUri, binding: plan.binding,
+    unavailable: 'API-key sign-in was not accepted.', invalid: 'Invalid API-key sign-in response.',
+  }, credential, selectedKey ? '/sso/api-key/select' : '/sso/api-key/code', selectedKey);
 }
 
 /** buildSelfRedirectUrl opens an issuer page; the session is already stored on this origin. */

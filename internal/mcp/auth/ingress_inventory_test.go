@@ -50,6 +50,7 @@ var (
 		"internal/library/search/service.go":              "GraphQL WebFetch/WebSearch: FromContextOrHeader",
 		"internal/web/arweave/controller/arweave.go":      "GraphQL ArweaveUpload: blog JWT, else FromContextOrHeader before the consume",
 		"internal/web/blog/service/posts.go":              "blog SSO JWT bearer, verified by signature (not an API key)",
+		"internal/web/sso_key_routes.go":                  "Scoped SSO: bounded API key → authoritative identity proof and shared admission; ordinary/scoped bearer verified by its own issuer",
 		"internal/web/sso_code.go":                        "SSO code exchange and userinfo: SSO bearer verified by signature (not an API key)",
 		"internal/web/generated.go":                       "gqlgen decodes api_key arguments: ValidateOneapiAPIKey (Authenticator.Balance), retired GeneralAddLLMStormTask (ignored)",
 		"cmd/api.go":                                      "platform search-engine keys read from configuration, not caller credentials",

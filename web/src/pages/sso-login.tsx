@@ -11,7 +11,8 @@ import { LaiskyLink } from '@/components/ui/laisky-link';
 import { StatusBanner, type StatusState } from '@/components/ui/status-banner';
 import { fetchGraphQL } from '@/lib/graphql';
 import { getPasskeyCredentialJSON } from '@/lib/passkey';
-import { buildSsoRedirectUrl, parseRedirectTarget, planSsoRedirect } from '@/lib/sso-redirect';
+import { buildSsoRedirectUrl, isSsoKeyLoginEnabled, parseRedirectTarget, planSsoRedirect } from '@/lib/sso-redirect';
+import { SsoAPIKeyPanel } from '@/pages/sso-api-key-panel';
 import { clearSsoToken, loadSsoToken, resolveSiblingSsoPath, storeSsoToken } from '@/lib/sso-session';
 import {
   SSO_SESSION_CHECK_QUERY,
@@ -99,7 +100,11 @@ export function SsoLoginPage(props: SsoLoginPageProps) {
   // isCheckingSession gates the page while we confirm whether a stored token still
   // represents a live session. It starts true only when a token is present so
   // anonymous visitors see the form immediately without a verification flash.
-  const [isCheckingSession, setIsCheckingSession] = useState(() => loadSsoToken().length > 0);
+  const keyLoginEnabled = isSsoKeyLoginEnabled(redirectTarget.url);
+  const selectKeyMode = keyLoginEnabled && searchParams.get('key_login') === '1';
+  const [namedKeySession, setNamedKeySession] = useState(() => selectKeyMode ? loadSsoToken() : '');
+  const [keySessionGeneration, setKeySessionGeneration] = useState(0);
+  const [isCheckingSession, setIsCheckingSession] = useState(() => !selectKeyMode && loadSsoToken().length > 0);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'email_code'>('password');
   const [account, setAccount] = useState('');
@@ -184,6 +189,12 @@ export function SsoLoginPage(props: SsoLoginPageProps) {
   // another application) is recognized instead of asking for credentials again.
   const leaveWithSession = async (target: URL, token: string) => {
     storeSsoToken(token);
+    if (selectKeyMode && isSsoKeyLoginEnabled(target)) {
+      setNamedKeySession(token);
+      setKeySessionGeneration((value) => value + 1);
+      setStatus({ tone: 'success', message: 'Signed in. Select a named API key or sign in directly below.' });
+      return;
+    }
     const redirect = await buildSsoRedirectUrl(target, token);
     window.location.assign(redirect);
   };
@@ -250,6 +261,7 @@ export function SsoLoginPage(props: SsoLoginPageProps) {
   // token still authenticates, skip the form and send them straight on: to the
   // requested redirect target when one is set, otherwise to their profile.
   useEffect(() => {
+    if (selectKeyMode) { setIsCheckingSession(false); return; }
     const token = loadSsoToken();
     if (!token) {
       // No stored session; nothing to verify. Anonymous visitors use the form.
@@ -317,7 +329,7 @@ export function SsoLoginPage(props: SsoLoginPageProps) {
     return () => {
       isCancelled = true;
     };
-  }, [redirectTarget, hasRedirectParam, navigate, profilePath]);
+  }, [redirectTarget, hasRedirectParam, navigate, profilePath, selectKeyMode]);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -671,6 +683,10 @@ export function SsoLoginPage(props: SsoLoginPageProps) {
                 Register
               </button>
             </div>
+
+            {mode === 'login' && keyLoginEnabled && redirectTarget.url && (
+              <SsoAPIKeyPanel target={redirectTarget.url} usernameSession={namedKeySession} sessionGeneration={keySessionGeneration} />
+            )}
 
             {githubOAuthEnabled && (
               <Button

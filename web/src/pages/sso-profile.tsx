@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { LaiskyLink } from '@/components/ui/laisky-link';
 import { StatusBanner, type StatusState } from '@/components/ui/status-banner';
 import { fetchGraphQL } from '@/lib/graphql';
+import { SsoNamedKeys } from '@/pages/sso-api-key-panel';
 import { createPasskeyCredentialJSON } from '@/lib/passkey';
 import { clearSsoToken, consumeSsoTokenFromLocation, resolveSiblingSsoPath, subscribeSsoToken } from '@/lib/sso-session';
 
@@ -582,6 +583,10 @@ function SsoProfileAccount({ token, authReady, githubOAuthEnabled }: SsoProfileA
                 </Button>
               </CardContent>
             </Card>
+            {profile && token && <Card>
+              <CardHeader><h2 className="text-sm font-semibold">API keys</h2></CardHeader>
+              <CardContent><SsoNamedKeys token={token} /></CardContent>
+            </Card>}
           </section>
 
           <section className="space-y-6">

@@ -36,6 +36,7 @@ type Client struct {
 	// LegacyTokenRedirect is deny by default. allow is a migration aid that lets the client's
 	// hostname keep the legacy bearer handoff while its consumer ships code-flow support.
 	LegacyTokenRedirect string `json:"legacy_token_redirect"`
+	APIKeyLogin         bool   `json:"api_key_login,omitempty"`
 }
 
 // Policy is the issuer's redirect policy: the legacy handoff mode plus the client registry.
@@ -142,7 +143,7 @@ func parseClient(id string, raw any) (Client, error) {
 		return Client{}, errors.New("must be a map")
 	}
 	for field := range fields {
-		if field != "redirect_uris" && field != "legacy_token_redirect" {
+		if field != "redirect_uris" && field != "legacy_token_redirect" && field != "api_key_login" {
 			return Client{}, errors.Errorf("unknown field %q", field)
 		}
 	}
@@ -159,7 +160,16 @@ func parseClient(id string, raw any) (Client, error) {
 			return Client{}, errors.Wrapf(err, "redirect uri %q", uri)
 		}
 	}
-	return Client{ID: id, RedirectURIs: slices.Compact(slices.Sorted(slices.Values(uris))), LegacyTokenRedirect: mode}, nil
+	apiKeyLogin, hasAPIKeyLogin := fields["api_key_login"]
+	enabled := false
+	if hasAPIKeyLogin {
+		var ok bool
+		enabled, ok = apiKeyLogin.(bool)
+		if !ok || (enabled && mode != ModeDeny) {
+			return Client{}, errors.New("api_key_login must be boolean and requires denied legacy bearer redirect")
+		}
+	}
+	return Client{ID: id, RedirectURIs: slices.Compact(slices.Sorted(slices.Values(uris))), LegacyTokenRedirect: mode, APIKeyLogin: enabled}, nil
 }
 
 // ValidateRedirectURI requires a canonical callback that passes the shared redirect rules:
