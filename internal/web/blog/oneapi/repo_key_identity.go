@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Laisky/errors/v2"
 	"github.com/google/uuid"
@@ -25,11 +26,12 @@ func keyIdentityReadError(err error) error {
 	return errors.WithStack(ErrKeyIdentityUnavailable)
 }
 
-// KeyIdentity is the minimal current account/key assertion. No key secret,
+// KeyIdentity is the minimal current account/key assertion and display label. No key secret,
 // password, profile details or balance may be included in this projection.
 type KeyIdentity struct {
 	UID       string
 	TokenID   string
+	Name      string
 	ExpiresAt time.Time
 }
 
@@ -56,7 +58,7 @@ func (r *Repo) ResolvePresentedKey(ctx context.Context, key string) (KeyIdentity
 	return r.resolveKey(ctx, token, "")
 }
 
-const keyIdentityColumns = "id,uuid,user_id,user_uuid,status,subnet,expired_time,remain_quota,unlimited_quota"
+const keyIdentityColumns = "id,uuid,user_id,user_uuid,name,status,subnet,expired_time,remain_quota,unlimited_quota"
 
 // ResolveKeyIdentity rechecks a selected or already-issued credential against
 // the signed SSO UID. A raw key is not needed for the ongoing grant.
@@ -103,11 +105,39 @@ func (r *Repo) resolveKey(ctx context.Context, token oneAPIToken, expectedUID st
 		!canonicalID(link.SSOUID) || (expectedUID != "" && link.SSOUID != expectedUID) {
 		return KeyIdentity{}, errors.WithStack(ErrKeyIdentityDenied)
 	}
-	result := KeyIdentity{UID: link.SSOUID, TokenID: token.UUID}
+	result := KeyIdentity{UID: link.SSOUID, TokenID: token.UUID, Name: safeKeyName(token.Name)}
 	if token.ExpiredTime != -1 {
 		result.ExpiresAt = time.Unix(token.ExpiredTime, 0).UTC()
 	}
 	return result, nil
+}
+
+// safeKeyName exposes only the existing display name, without control characters
+// or credential-shaped accidental names. No key secret column is selected.
+func safeKeyName(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name))
+	// Reject an accidentally pasted credential anywhere in the display label.
+	run := 0
+	for _, c := range name {
+		if strings.ContainsRune(randomCharset, c) {
+			run++
+		} else {
+			run = 0
+		}
+		if run >= 48 {
+			return ""
+		}
+	}
+	runes := []rune(name)
+	if len(runes) > 128 {
+		name = string(runes[:128])
+	}
+	return name
 }
 
 type NamedKey struct {
@@ -136,7 +166,7 @@ func (r *Repo) ListNamedKeys(ctx context.Context, userID int) ([]NamedKey, error
 			continue
 		}
 		result = append(result, NamedKey{
-			ID: row.UUID, Name: row.Name, Available: eligibleKey(row, time.Now()),
+			ID: row.UUID, Name: safeKeyName(row.Name), Available: eligibleKey(row, time.Now()),
 		})
 	}
 	return result, nil

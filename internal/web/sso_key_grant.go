@@ -30,6 +30,7 @@ type ssoKeyGrant struct {
 	TokenID       string `json:"token_id"`
 	RefreshDigest string `json:"refresh_digest"`
 	ExpiresAt     int64  `json:"expires_at"`
+	KeyName       string `json:"-"`
 }
 
 func scopedToken(grant ssoKeyGrant, sid string) (string, time.Time, error) {
@@ -165,6 +166,7 @@ func (h ssoCodeHandler) liveKeyGrant(ctx context.Context, sid, clientID string) 
 	if identity.UID != grant.UID || identity.TokenID != grant.TokenID {
 		return ssoKeyGrant{}, "", errors.WithStack(blogoneapi.ErrKeyIdentityDenied)
 	}
+	grant.KeyName = identity.Name
 	if !identity.ExpiresAt.IsZero() {
 		grant.ExpiresAt = min(grant.ExpiresAt, identity.ExpiresAt.Unix())
 	}
@@ -196,7 +198,11 @@ func (h ssoCodeHandler) introspectKey(c *gin.Context) {
 			return
 		}
 		expiry := minTime(claims.ExpiresAt.Time, time.Unix(grant.ExpiresAt, 0))
-		c.JSON(http.StatusOK, gin.H{"active": true, ssoKeyUIDField: grant.UID, "token_id": grant.TokenID, "scope": claims.Scope, ssoExpiresInField: max(0, int64(time.Until(expiry).Seconds()))})
+		response := gin.H{"active": true, ssoKeyUIDField: grant.UID, "token_id": grant.TokenID, "scope": claims.Scope, ssoExpiresInField: max(0, int64(time.Until(expiry).Seconds()))}
+		if grant.KeyName != "" {
+			response["key_name"] = grant.KeyName
+		}
+		c.JSON(http.StatusOK, response)
 	})
 }
 

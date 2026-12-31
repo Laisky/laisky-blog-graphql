@@ -85,7 +85,6 @@ try {
         await page.getByLabel('API key',{exact:true}).fill(syntheticKey);
         await page.getByRole('button',{name:'Sign in with API key'}).click();
       } else {
-        await page.getByRole('button',{name:'Show named API keys'}).click();
         await page.getByRole('button',{name:'Use Personal'}).click();
       }
       await page.waitForURL(`${callback}?**`);

@@ -79,7 +79,7 @@ func TestSSOAPIKeyLifecycle(t *testing.T) {
 			if inactive.Load() || (key != first && key != second) || expectedUID != uid {
 				return blogoneapi.KeyIdentity{}, errors.New("denied")
 			}
-			return blogoneapi.KeyIdentity{UID: uid, TokenID: key}, nil
+			return blogoneapi.KeyIdentity{UID: uid, TokenID: key, Name: "Verified key name"}, nil
 		},
 		user: func(_ *gin.Context, token string) (*blogmodel.User, error) {
 			claims := new(jwt.UserClaims)
@@ -160,13 +160,18 @@ func TestSSOAPIKeyLifecycle(t *testing.T) {
 		require.NotContains(t, v, pair.Refresh)
 	}
 	req := ssoKeyClientRequest{ClientID: client}
-	require.Equal(t, 200, ssoFixtureRequest(router, "/sso/api-key/introspect", req, pair.Access, "").Code)
+	introspected := ssoFixtureRequest(router, "/sso/api-key/introspect", req, pair.Access, "")
+	require.Equal(t, 200, introspected.Code)
+	require.Contains(t, introspected.Body.String(), `"key_name":"Verified key name"`)
+	require.NotContains(t, introspected.Body.String(), testKey)
+	require.NotContains(t, introspected.Body.String(), pair.Refresh)
 	require.Equal(t, 403, ssoFixtureRequest(router, "/sso/api-key/introspect", req, pair.Access, "https://yt.laisky.com").Code)
 	require.Equal(t, 401, ssoFixtureRequest(router, "/sso/api-key/list", struct{}{}, pair.Access, "https://sso.laisky.com").Code)
 	username := signSSOCodeFixture(t, nil)
 	list := ssoFixtureRequest(router, "/sso/api-key/list", struct{}{}, username, "https://sso.laisky.com")
 	require.Equal(t, 200, list.Code)
 	require.Contains(t, list.Body.String(), "Two")
+	require.Contains(t, list.Body.String(), uid)
 	require.NotContains(t, list.Body.String(), testKey)
 	selectReq := struct {
 		ssoCodeBindings
