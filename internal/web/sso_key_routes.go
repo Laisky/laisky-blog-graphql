@@ -174,6 +174,6 @@ func (h ssoCodeHandler) listKeys(c *gin.Context) {
 			keyFailure(c, http.StatusServiceUnavailable)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"keys": keys})
+		c.JSON(http.StatusOK, gin.H{"keys": keys, "uid": user.UID})
 	})
 }

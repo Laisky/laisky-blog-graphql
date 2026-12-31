@@ -81,7 +81,38 @@ describe('API-key SSO in Chrome', () => {
     expect((screen.getByRole('button',{name:'Use Disabled'}) as HTMLButtonElement).disabled).toBe(true);
     expect(document.body.textContent).not.toContain(secondID);
     await userEvent.click(screen.getByRole('button',{name:'Use Personal'}));
-    await waitFor(() => expect(selection).toHaveBeenCalledWith(secondID));
+    await waitFor(() => expect(selection).toHaveBeenCalledWith(secondID, expect.any(AbortSignal)));
     expect(document.body.textContent).not.toContain(generic);
+  });
+
+  it('stores only owner-scoped alias and preferred token IDs; revoked or other-owner keys never inherit selection', async () => {
+    const ownerA = '01941b75-5cf6-70aa-bbc7-e52016d54331';
+    const ownerB = '01941b75-5cf6-70aa-bbc7-e52016d54332';
+    const otherID = '01941b75-5cf6-70aa-bbc7-e52016d54333';
+    let available = true;
+    const fetchMock = vi.fn(async (_path: string, request: RequestInit) => {
+      const ordinary = (request.headers as Record<string,string>).Authorization === 'Bearer ' + generic;
+      return new Response(JSON.stringify(ordinary ? { uid: ownerA, keys: [{ id: secondID, name: 'Personal', available }] } : { uid: ownerB, keys: [{id: otherID, name:'Business', available:true}] }));
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    const result = render(<SsoNamedKeys token={generic} autoLoad />);
+    const alias = await screen.findByLabelText('Alias for Personal');
+    await userEvent.fill(alias,'Holiday');
+    await userEvent.click(screen.getByRole('button',{name:'Save alias'}));
+    await userEvent.click(screen.getByRole('button',{name:'Prefer Holiday'}));
+    await waitFor(() => expect(screen.getByText(/Preferred API key on this browser/)).toBeTruthy());
+    expect(JSON.stringify(window.localStorage)).toContain('Holiday');
+    expect(JSON.stringify(window.localStorage)).not.toContain(generic);
+    expect(JSON.stringify(window.localStorage)).not.toContain(key);
+    expect(document.body.textContent).not.toContain(secondID);
+    result.rerender(<SsoNamedKeys token="other-ordinary-fixture" autoLoad />);
+    await screen.findByRole('button',{name:'Prefer Business'});
+    expect(screen.queryByText('Holiday')).toBeNull();
+    result.rerender(<SsoNamedKeys token={generic} autoLoad />);
+    await screen.findAllByText('Holiday');
+    available = false;
+    await userEvent.click(screen.getByRole('button',{name:'Refresh named API keys'}));
+    await waitFor(() => expect(screen.queryByText(/Preferred API key on this browser/)).toBeNull());
+    expect((screen.getByRole('button',{name:'Prefer Holiday'}) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -585,7 +585,7 @@ function SsoProfileAccount({ token, authReady, githubOAuthEnabled }: SsoProfileA
             </Card>
             {profile && token && <Card>
               <CardHeader><h2 className="text-sm font-semibold">API keys</h2></CardHeader>
-              <CardContent><SsoNamedKeys token={token} /></CardContent>
+              <CardContent><SsoNamedKeys token={token} autoLoad /></CardContent>
             </Card>}
           </section>
 
