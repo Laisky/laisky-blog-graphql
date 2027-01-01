@@ -101,8 +101,10 @@ func runMigrateSSOOneAPI(ctx context.Context, apply bool) error {
 		}
 	}()
 	repo := blogOneAPI.New(logger.Named("repository"), oneAPIDB)
-	if err = repo.Prepare(ctx); err != nil {
-		return errors.Wrap(err, "prepare oneapi sso repository")
+	if apply {
+		if err = repo.Prepare(ctx); err != nil {
+			return errors.Wrap(err, "prepare oneapi sso repository")
+		}
 	}
 
 	cursor, err := mongoDB.GetCol("users").Find(ctx, bson.D{})

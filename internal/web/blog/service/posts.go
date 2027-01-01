@@ -756,6 +756,7 @@ func (s *Blog) UpdatePost(ctx context.Context, user *model.User,
 
 func (s *Blog) ValidateAndGetUser(ctx context.Context) (user *model.User, err error) {
 	uc := &jwt.UserClaims{}
+	signedSSO := false
 	rawToken := bearerTokenFromContext(ctx)
 	if rawToken != "" {
 		parseErr := jwt.ParseSSOToken(rawToken, uc)
@@ -764,6 +765,7 @@ func (s *Blog) ValidateAndGetUser(ctx context.Context) (user *model.User, err er
 				return nil, errors.Wrapf(err, "parse asymmetric sso token: %v", parseErr)
 			}
 		} else {
+			signedSSO = true
 			subject := strings.TrimSpace(uc.Subject)
 			uid := strings.TrimSpace(uc.UID)
 			if subject == "" || uid == "" || subject != uid {
@@ -790,14 +792,30 @@ func (s *Blog) ValidateAndGetUser(ctx context.Context) (user *model.User, err er
 		if user, err = s.LoadUserByUID(ctx, tokenUID); err != nil {
 			return nil, errors.Wrapf(err, "load user by uid `%s`", tokenUID)
 		}
-		return requireActiveUser(user)
+		return requireAuthenticatedUser(user, uc, signedSSO, s.oneapi != nil)
 	}
 
 	if user, err = s.LoadUserByID(ctx, legacyID); err != nil {
 		return nil, errors.Wrapf(err, "load user `%s`", legacyID)
 	}
 
-	return requireActiveUser(user)
+	return requireAuthenticatedUser(user, uc, signedSSO, s.oneapi != nil)
+}
+
+// requireAuthenticatedUser prevents preserved legacy UID tokens from gaining
+// OneAPI root authority merely because the authoritative store changed.
+// Only a freshly issuer-signed OneAPI login can use root. Ordinary non-root
+// and legacy-store sessions retain their existing compatibility.
+func requireAuthenticatedUser(user *model.User, claims *jwt.UserClaims, signedSSO, oneAPIStore bool) (*model.User, error) {
+	active, err := requireActiveUser(user)
+	if err != nil {
+		return nil, err
+	}
+	if oneAPIStore && active.Role == blogoneapi.RoleRootUser &&
+		(!signedSSO || claims == nil || claims.AuthStore != jwt.SSOAuthStoreOneAPI || claims.UID != active.UID) {
+		return nil, errors.WithStack(model.ErrInvalidCredentials)
+	}
+	return active, nil
 }
 
 // requireActiveUser returns the user only when its account may authenticate.

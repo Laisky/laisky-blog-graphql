@@ -7,11 +7,17 @@ import (
 	jwtLib "github.com/golang-jwt/jwt/v5"
 )
 
+const (
+	SSOAuthStoreMongo  = "mongo"
+	SSOAuthStoreOneAPI = "oneapi"
+)
+
 type UserClaims struct {
 	jwtLib.RegisteredClaims
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	UID         string `json:"uid"`
+	AuthStore   string `json:"auth_store,omitempty"`
 }
 
 // NewUserClaims create new user claims

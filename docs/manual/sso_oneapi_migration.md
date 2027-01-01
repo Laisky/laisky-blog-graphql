@@ -1,5 +1,9 @@
 # OneAPI SSO User Migration Runbook
 
+For explicit root-to-historical-owner mapping where the matching OneAPI email
+account is a distinct ordinary account, see [targeted root link](sso_root_legacy_link.md).
+Do not use automatic email matching for that exception.
+
 This runbook moves SSO identity persistence from the legacy MongoDB `users`
 collection to OneAPI's SQL user database without changing public SSO UUIDs or
 MongoDB blog-author ObjectIDs.

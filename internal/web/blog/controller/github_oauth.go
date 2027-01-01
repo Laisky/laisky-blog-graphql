@@ -24,8 +24,10 @@ import (
 	"github.com/Laisky/laisky-blog-graphql/internal/library/models"
 	"github.com/Laisky/laisky-blog-graphql/internal/library/ssoredirect"
 	"github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
+	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/clientip"
 	"github.com/Laisky/laisky-blog-graphql/library/httpclient"
+	"github.com/Laisky/laisky-blog-graphql/library/jwt"
 )
 
 const (
@@ -51,6 +53,7 @@ type githubOAuthState struct {
 	CallbackURL string `json:"callback_url"`
 	Kind        string `json:"kind,omitempty"`
 	UserUID     string `json:"user_uid,omitempty"`
+	AuthStore   string `json:"auth_store,omitempty"`
 	Nonce       string `json:"nonce"`
 	ExpiresAt   int64  `json:"expires_at"`
 }
@@ -134,11 +137,16 @@ func (r *MutationResolver) UserGithubOAuthBindStart(ctx context.Context) (*model
 		return nil, errors.Wrap(err, "validate redirect target")
 	}
 
+	authStore := jwt.SSOAuthStoreMongo
+	if user.OneAPIID > 0 {
+		authStore = jwt.SSOAuthStoreOneAPI
+	}
 	state, err := signGitHubOAuthState(githubOAuthState{
 		RedirectTo:  validatedRedirect,
 		CallbackURL: settings.RedirectURL,
 		Kind:        githubOAuthStateKindBind,
 		UserUID:     user.UID,
+		AuthStore:   authStore,
 		Nonce:       gutils.UUID7(),
 		ExpiresAt:   gutils.Clock.GetUTCNow().Add(githubOAuthStateTTL).Unix(),
 	})
@@ -149,6 +157,12 @@ func (r *MutationResolver) UserGithubOAuthBindStart(ctx context.Context) (*model
 	return &models.GithubOAuthStartResponse{
 		AuthorizeURL: settings.Config.AuthCodeURL(state, oauth2.AccessTypeOnline),
 	}, nil
+}
+
+// githubRootBindAuthorityMatches rejects a legacy-started bind callback
+// completed after the same historical UID is mapped to OneAPI root.
+func githubRootBindAuthorityMatches(state githubOAuthState, user *model.User) bool {
+	return user != nil && (user.OneAPIID <= 0 || user.Role != blogoneapi.RoleRootUser || (state.AuthStore == jwt.SSOAuthStoreOneAPI && state.UserUID == user.UID))
 }
 
 // UserGithubOAuthLogin completes the GitHub OAuth callback.
@@ -204,6 +218,9 @@ func (r *MutationResolver) UserGithubOAuthLogin(ctx context.Context,
 		user, err = r.svc.LoadUserByUID(ctx, payload.UserUID)
 		if err != nil {
 			return nil, errors.Wrap(err, "load github bind user")
+		}
+		if !githubRootBindAuthorityMatches(*payload, user) {
+			return nil, maskLoginError(model.ErrInvalidCredentials)
 		}
 		user, err = r.svc.BindOIDCIdentityToUser(ctx, user, githubOAuthProvider, subject, email)
 		if err != nil {

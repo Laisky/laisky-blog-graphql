@@ -80,20 +80,8 @@ func registerSSOCodeRoutes(engine *gin.Engine, prefix urlPrefixConfig, resolver 
 		handler.db = resolver.args.Rdb.GetDB().Client
 		handler.key = newSSOKeyAuthority(resolver.args.BlogSvc)
 		handler.validate = func(c *gin.Context, token string) (time.Time, error) {
-			expiry, err := validateSSOCodeToken(token)
-			if err != nil {
-				return time.Time{}, err
-			}
-			request := c.Request.Clone(c.Request.Context())
-			request.Header = c.Request.Header.Clone()
-			request.Header.Set(ssoAuthorizationHeader, ssoBearerPrefix+token)
-			original := c.Request
-			c.Request = request
-			defer func() { c.Request = original }()
-			if _, err := resolver.args.BlogSvc.ValidateAndGetUser(ginMw.Ctx(c)); err != nil {
-				return time.Time{}, errors.Wrap(err, "validate active sso user")
-			}
-			return expiry, nil
+			_, expiry, err := validateCurrentOrdinarySSO(resolver.args.BlogSvc, c, token)
+			return expiry, err
 		}
 	}
 	for _, path := range ssoRoutePaths(prefix, "/sso/code") {
