@@ -584,6 +584,10 @@ func (r *MutationResolver) signLoginResponse(ctx context.Context, user *model.Us
 		return nil, errors.Wrap(err, "ensure user uid")
 	}
 
+	authStore := jwt.SSOAuthStoreMongo
+	if user.OneAPIID > 0 {
+		authStore = jwt.SSOAuthStoreOneAPI
+	}
 	uc := &jwt.UserClaims{
 		RegisteredClaims: jwtLib.RegisteredClaims{
 			ID:        gutils.UUID7(),
@@ -595,6 +599,7 @@ func (r *MutationResolver) signLoginResponse(ctx context.Context, user *model.Us
 		Username:    user.Account,
 		DisplayName: user.Username,
 		UID:         user.UID,
+		AuthStore:   authStore,
 	}
 
 	token, signErr := jwt.SignSSOToken(uc)

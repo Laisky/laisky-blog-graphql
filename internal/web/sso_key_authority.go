@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"time"
 
 	"github.com/Laisky/errors/v2"
 	ginMw "github.com/Laisky/gin-middlewares/v7"
@@ -36,19 +37,31 @@ func newSSOKeyAuthority(s *blogservice.Blog) ssoKeyAuthority {
 		resolve: s.ResolveKeyIdentity,
 		list:    s.ListNamedKeys,
 		user: func(c *gin.Context, token string) (*blogmodel.User, error) {
-			if _, err := validateSSOCodeToken(token); err != nil {
-				return nil, errors.WithStack(err)
-			}
-			request := c.Request.Clone(c.Request.Context())
-			request.Header = c.Request.Header.Clone()
-			request.Header.Set(ssoAuthorizationHeader, ssoBearerPrefix+token)
-			original := c.Request
-			c.Request = request
-			defer func() { c.Request = original }()
-			user, err := s.ValidateAndGetUser(ginMw.Ctx(c))
-			return user, errors.WithStack(err)
+			user, _, err := validateCurrentOrdinarySSO(s, c, token)
+			return user, err
 		},
 	}
+}
+
+// validateCurrentOrdinarySSO is the shared live ordinary-session gate for
+// named-key operations and both PKCE issue and redemption. It must not
+// re-sign or upgrade the original token's authentication provenance.
+func validateCurrentOrdinarySSO(s *blogservice.Blog, c *gin.Context, token string) (*blogmodel.User, time.Time, error) {
+	expiry, err := validateSSOCodeToken(token)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	request := c.Request.Clone(c.Request.Context())
+	request.Header = c.Request.Header.Clone()
+	request.Header.Set(ssoAuthorizationHeader, ssoBearerPrefix+token)
+	original := c.Request
+	c.Request = request
+	defer func() { c.Request = original }()
+	user, err := s.ValidateAndGetUser(ginMw.Ctx(c))
+	if err != nil {
+		return nil, time.Time{}, errors.Wrap(err, "validate active sso user")
+	}
+	return user, expiry, nil
 }
 
 // authenticateAPIKey reuses the installed, ordinary OneAPI key validator.

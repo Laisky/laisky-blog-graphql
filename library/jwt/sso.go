@@ -147,6 +147,11 @@ func SSOJWTInfo() (*SSOJWTMetadata, error) {
 					fieldType:        fieldString,
 					fieldDescription: "User account identifier.",
 				},
+				"auth_store": map[string]any{
+					fieldType:        fieldString,
+					"enum":           []string{SSOAuthStoreMongo, SSOAuthStoreOneAPI},
+					fieldDescription: "Optional issuer-signed authority used for fresh authentication. Required for OneAPI root.",
+				},
 				"display_name": map[string]any{
 					fieldType:        fieldString,
 					fieldDescription: "User display name.",
