@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
 	blogoneapi "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/Laisky/laisky-blog-graphql/library/jwt"
-	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestPendingLegacyGitHubBindCannotUpgradeToRoot(t *testing.T) {

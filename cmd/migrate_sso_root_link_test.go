@@ -1,12 +1,14 @@
 package cmd
 
 import (
+	"testing"
+
 	gutils "github.com/Laisky/go-utils/v6"
-	blogModel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
-	blogOneAPI "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"testing"
+
+	blogModel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
+	blogOneAPI "github.com/Laisky/laisky-blog-graphql/internal/web/blog/oneapi"
 )
 
 func TestTargetedRootLegacyProjectionValidation(t *testing.T) {

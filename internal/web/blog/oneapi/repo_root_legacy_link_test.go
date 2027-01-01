@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	gutils "github.com/Laisky/go-utils/v6"
-	blogmodel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
-	"github.com/Laisky/laisky-blog-graphql/library/log"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"gorm.io/gorm"
+
+	blogmodel "github.com/Laisky/laisky-blog-graphql/internal/web/blog/model"
+	"github.com/Laisky/laisky-blog-graphql/library/log"
 )
 
 // Two existing SQL accounts, deliberately different roles and credentials.
