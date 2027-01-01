@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dao"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Laisky/laisky-blog-graphql/internal/web/telegram/dao"
 )
 
 // TestNativeGQAppSharedPool is an opt-in owned fixture. Both schemas must

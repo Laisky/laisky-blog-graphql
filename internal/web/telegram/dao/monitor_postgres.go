@@ -155,8 +155,12 @@ var monitorTables = []string{alertTypeColName, usersColName, userAlertRelationCo
 
 func monitorTable(col string) (string, error) {
 	switch col {
-	case alertTypeColName, usersColName, userAlertRelationColName:
-		return "monitor." + col, nil
+	case alertTypeColName:
+		return "monitor.alert_types", nil
+	case usersColName:
+		return "monitor.users", nil
+	case userAlertRelationColName:
+		return "monitor.user_alert_relations", nil
 	}
 	return "", errors.New("invalid monitor collection")
 }
