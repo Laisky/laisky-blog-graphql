@@ -11,9 +11,19 @@
 #
 name: 'CodeQL'
 
-# Heavy acceptance is opt-in; Linter retains the automatic fast unit gate.
+# Heavy acceptance remains opt-in for unrelated changes. Database authority
+# changes have a full CodeQL scan before review.
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/codeql-analysis.yml'
+      - 'cmd/monitor-migration/**'
+      - 'cmd/upload-metadata-migration/**'
+      - 'cmd/monitor_postgres_config*.go'
+      - 'cmd/upload_metadata_config*.go'
+      - 'internal/web/telegram/dao/**'
 
 jobs:
   analyze:
@@ -35,16 +45,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
         with:
-          go-version: 1.27
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
 
       # Initializes the CodeQL tools for scanning.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v1
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
+          build-mode: autobuild
           # If you wish to specify custom queries, you can do so here or in a config file.
           # By default, queries listed here will override any specified in a config file.
           # Prefix the list here with "+" to use these queries and those in the config file.
@@ -53,7 +66,7 @@ jobs:
       # Autobuild attempts to build any compiled languages  (C/C++, C#, or Java).
       # If this step fails, then you should remove it and run the build manually (see below)
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v1
+        uses: github/codeql-action/autobuild@v4
 
       # ℹ️ Command-line programs to run using the OS shell.
       # 📚 https://git.io/JvXDl
@@ -67,4 +80,4 @@ jobs:
       #   make release
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v1
+        uses: github/codeql-action/analyze@v4
