@@ -25,6 +25,8 @@ type FailureContext struct {
 	BodyTextRunes                *int64 `json:"body_text_runes,omitempty"`
 	BodyTextNodes                *int64 `json:"body_text_nodes,omitempty"`
 	Converter                    string `json:"converter,omitempty"`
+	RenderSubresourcesAllowed    *bool  `json:"render_subresources_allowed,omitempty"`
+	RenderBlockedScriptRequests  *int64 `json:"render_blocked_script_requests,omitempty"`
 }
 
 // TargetComponents selects only an admitted URL's scheme and hostname. Paths,
@@ -70,7 +72,20 @@ func ReviewedFailureContext(value *FailureContext) *FailureContext {
 	if cloned.RedirectCount != nil && (*cloned.RedirectCount < 0 || *cloned.RedirectCount > MaxRedirects) {
 		return nil
 	}
-	pointers := []**int64{&cloned.UpstreamStatus, &cloned.RedirectCount, &cloned.RenderedHTMLBytes, &cloned.ConversionInputBytes, &cloned.ConversionOutputBytes, &cloned.ConversionOutputTrimmedBytes, &cloned.BodyTextRunes, &cloned.BodyTextNodes}
+	// The worker emits this observed policy/count pair together. An explicitly
+	// permitted policy cannot deny a script for the no-subresources decision.
+	if (cloned.RenderSubresourcesAllowed == nil) != (cloned.RenderBlockedScriptRequests == nil) {
+		return nil
+	}
+	if cloned.RenderSubresourcesAllowed != nil {
+		allowed, blocked := *cloned.RenderSubresourcesAllowed, *cloned.RenderBlockedScriptRequests
+		if blocked < 0 || blocked > MaxOrigins || (allowed && blocked != 0) {
+			return nil
+		}
+		cloned.RenderSubresourcesAllowed = &allowed
+	}
+	pointers := []**int64{&cloned.UpstreamStatus, &cloned.RedirectCount, &cloned.RenderedHTMLBytes, &cloned.ConversionInputBytes,
+		&cloned.ConversionOutputBytes, &cloned.ConversionOutputTrimmedBytes, &cloned.BodyTextRunes, &cloned.BodyTextNodes, &cloned.RenderBlockedScriptRequests}
 	for _, pointer := range pointers {
 		if *pointer == nil {
 			continue

@@ -72,7 +72,9 @@ func TestCrawlerFailureContextActualDefaultAlert(t *testing.T) {
 		"conversion_output_trimmed_bytes": 0,
 		"body_text_runes":                 0,
 		"body_text_nodes":                 0,
-		"converter":                       "html-to-markdown/v2"}
+		"converter":                       "html-to-markdown/v2",
+		"render_subresources_allowed":     false,
+		"render_blocked_script_requests":  6}
 	tool, err := NewWebFetchTool(&rlibs.DB{}, logger, func(context.Context) string { return "synthetic-local-billing-key" },
 		func(context.Context, string, oneapi.Price, string) error { billingCalls++; return nil },
 		func(context.Context, *rlibs.DB, string, string, bool) ([]byte, error) {

@@ -27,6 +27,10 @@ func TestCrawlerFailureContextBoundWire(t *testing.T) {
 		{"wrong output", func(v *rlibs.HTMLCrawlerTask) { v.OutputMarkdown = false }, false},
 		{"missing policy", func(v *rlibs.HTMLCrawlerTask) { v.Egress = nil }, false},
 		{"wrong policy", func(v *rlibs.HTMLCrawlerTask) { v.Egress.MaxRedirects++ }, false},
+		{"wrong observed policy", func(v *rlibs.HTMLCrawlerTask) {
+			observed, blocked := !v.Egress.AllowSubresources, int64(0)
+			v.FailureContext.RenderSubresourcesAllowed, v.FailureContext.RenderBlockedScriptRequests = &observed, &blocked
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &syntheticCrawlerStore{mutate: func(v *rlibs.HTMLCrawlerTask) {
@@ -37,7 +41,8 @@ func TestCrawlerFailureContextBoundWire(t *testing.T) {
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				wire["failure_stage"] = "conversion"
 				wire["failure_category"] = "empty_markdown"
-				wire["failure_context"] = map[string]any{"upstream_status": 200, "conversion_input_bytes": 123, "conversion_output_bytes": 0, "conversion_output_trimmed_bytes": 0, "converter": "html-to-markdown/v2"}
+				wire["failure_context"] = map[string]any{"upstream_status": 200, "conversion_input_bytes": 123, "conversion_output_bytes": 0,
+					"conversion_output_trimmed_bytes": 0, "converter": "html-to-markdown/v2", "render_subresources_allowed": v.Egress.AllowSubresources, "render_blocked_script_requests": 0}
 				raw, err = json.Marshal(wire)
 				require.NoError(t, err)
 				require.NoError(t, json.Unmarshal(raw, v))
@@ -61,6 +66,8 @@ func TestCrawlerFailureContextBoundWire(t *testing.T) {
 				require.NoError(t, json.Unmarshal(encoded["WorkerContext"], &fields))
 				require.EqualValues(t, 0, fields["conversion_output_bytes"])
 				require.EqualValues(t, 123, fields["conversion_input_bytes"])
+				require.Contains(t, fields, "render_subresources_allowed")
+				require.EqualValues(t, 0, fields["render_blocked_script_requests"])
 			} else {
 				require.NotContains(t, encoded, "WorkerContext")
 			}
