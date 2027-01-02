@@ -150,6 +150,9 @@ func findIndex(existing []storedIndex, want monitorIndex, collectionLocale strin
 // Any other storage failure is returned. The index builds run within ctx, which
 // the caller should bound.
 func (d *Monitor) EnsureIndexes(ctx context.Context) error {
+	if d.pg != nil {
+		return d.pg.verifyReady()
+	}
 	logger := gmw.GetLogger(ctx).Named("telegram_monitor_ensure_indexes")
 	for _, want := range monitorIndexes {
 		if err := d.ensureIndex(ctx, logger, want); err != nil {

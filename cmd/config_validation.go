@@ -44,6 +44,8 @@ func validateStartupConfigWithGetter(get configGetter) error {
 
 	validateRedisConfig(get, &validationErrs)
 	validateMCPDatabaseConfig(get, &validationErrs)
+	validateUploadMetadataConfig(get, &validationErrs)
+	validateMonitorConfig(get, &validationErrs)
 	validateMCPToolsConfig(get, &validationErrs)
 	validateRAGConfig(get, &validationErrs)
 	validateUserRequestsConfig(get, &validationErrs)
