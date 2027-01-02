@@ -232,6 +232,35 @@ func TestNativeMonitorPostgresAuthority(t *testing.T) {
 	legacyAlert, err := legacy.ValidateTokenForAlertType(ctx, token1, "first")
 	require.NoError(t, err)
 	require.Equal(t, a1, legacyAlert.ID)
+
+	// The always-on Mongo path retains native equality and upsert behavior
+	// after the explicit typed BSON predicate refactor.
+	legacyUser, err := legacy.CreateOrGetUser(ctx, &tb.User{ID: 7001, Username: "literal-user"})
+	require.NoError(t, err)
+	repeatedUser, err := legacy.CreateOrGetUser(ctx, &tb.User{ID: 7001, Username: "not-renamed"})
+	require.NoError(t, err)
+	require.Equal(t, legacyUser, repeatedUser)
+	legacyNamed, err := legacy.CreateAlertType(ctx, "literal-name")
+	require.NoError(t, err)
+	_, err = legacy.CreateAlertType(ctx, "literal-name")
+	require.ErrorContains(t, err, "already exists")
+	selected, err := legacy.LoadAlertTypes(ctx, &dto.QueryCfg{Name: "literal-name", Size: 10})
+	require.NoError(t, err)
+	require.Len(t, selected, 1)
+	require.Equal(t, legacyNamed.ID, selected[0].ID)
+	relation, err := legacy.CreateOrGetUserAlertRelations(ctx, legacyUser, legacyNamed)
+	require.NoError(t, err)
+	sameRelation, err := legacy.CreateOrGetUserAlertRelations(ctx, legacyUser, legacyNamed)
+	require.NoError(t, err)
+	require.Equal(t, relation, sameRelation)
+	require.NoError(t, legacy.RemoveUAR(ctx, 7001, "literal-name"))
+	_, err = legacy.IsUserSubAlert(ctx, 7001, "literal-name")
+	require.Error(t, err)
+	// The selected synthetic PostgreSQL source remains unrelated to this
+	// Mongo-side compatibility exercise.
+	var pgLegacyCount int
+	require.NoError(t, admin.QueryRow(ctx, "SELECT count(*) FROM monitor.users WHERE uid=7001").Scan(&pgLegacyCount))
+	require.Zero(t, pgLegacyCount)
 }
 func optionsIndexFixture(field string) md.IndexModel {
 	return md.IndexModel{Keys: bson.D{{Key: field, Value: 1}}, Options: options.Index()}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/Laisky/errors/v2"
+
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	mongoLib "go.mongodb.org/mongo-driver/mongo"
@@ -39,22 +41,43 @@ func monitorPair(user, alert primitive.ObjectID) monitorSelector {
 	return monitorSelector{kind: monitorPairSelector, userID: user, alertID: alert}
 }
 
-func (f monitorSelector) mongo() bson.M {
+// Explicit equality predicates with concrete BSON scalar types keep values
+// separate from query structure. Pointer fields preserve selected zero values
+// while the zero filter remains an intentional unfiltered list.
+type monitorEquality[T string | int64 | primitive.ObjectID] struct {
+	Value T `bson:"$eq"`
+}
+
+func monitorEqual[T string | int64 | primitive.ObjectID](value T) *monitorEquality[T] {
+	return &monitorEquality[T]{Value: value}
+}
+
+type monitorMongoFilter struct {
+	Name    *monitorEquality[string]             `bson:"name,omitempty"`
+	UID     *monitorEquality[int64]              `bson:"uid,omitempty"`
+	ID      *monitorEquality[primitive.ObjectID] `bson:"_id,omitempty"`
+	UserID  *monitorEquality[primitive.ObjectID] `bson:"user_id,omitempty"`
+	AlertID *monitorEquality[primitive.ObjectID] `bson:"alert_id,omitempty"`
+}
+
+func (f monitorSelector) mongo() (monitorMongoFilter, error) {
 	switch f.kind {
+	case "":
+		return monitorMongoFilter{}, nil
 	case fieldName:
-		return bson.M{fieldName: f.name}
+		return monitorMongoFilter{Name: monitorEqual(f.name)}, nil
 	case fieldUid:
-		return bson.M{fieldUid: f.uid}
+		return monitorMongoFilter{UID: monitorEqual(f.uid)}, nil
 	case fieldDocumentID:
-		return bson.M{fieldDocumentID: f.id}
+		return monitorMongoFilter{ID: monitorEqual(f.id)}, nil
 	case fieldUserId:
-		return bson.M{fieldUserId: f.userID}
+		return monitorMongoFilter{UserID: monitorEqual(f.userID)}, nil
 	case fieldAlertId:
-		return bson.M{fieldAlertId: f.alertID}
+		return monitorMongoFilter{AlertID: monitorEqual(f.alertID)}, nil
 	case monitorPairSelector:
-		return bson.M{fieldUserId: f.userID, fieldAlertId: f.alertID}
+		return monitorMongoFilter{UserID: monitorEqual(f.userID), AlertID: monitorEqual(f.alertID)}, nil
 	default:
-		return bson.M{}
+		return monitorMongoFilter{}, errors.New("invalid monitor selector")
 	}
 }
 
@@ -75,7 +98,11 @@ func (d *Monitor) monitorFirst(ctx context.Context, col string, f monitorSelecto
 	if d.pg != nil {
 		return d.pg.first(ctx, col, f)
 	}
-	return d.db.GetCol(col).FindOne(ctx, f.mongo())
+	filter, err := f.mongo()
+	if err != nil {
+		return monitorRawResult{err: err}
+	}
+	return d.db.GetCol(col).FindOne(ctx, filter)
 }
 func (d *Monitor) monitorFind(ctx context.Context, col string, f monitorSelector, reads ...monitorRead) (monitorCursor, error) {
 	var r monitorRead
@@ -98,13 +125,24 @@ func (d *Monitor) monitorFind(ctx context.Context, col string, f monitorSelector
 	if r.credentialProjection {
 		opt.SetProjection(bson.M{fieldDocumentID: 0, fieldName: 1, fieldPushToken: 1})
 	}
-	return d.db.GetCol(col).Find(ctx, f.mongo(), opt)
+	filter, err := f.mongo()
+	if err != nil {
+		return nil, err
+	}
+	return d.db.GetCol(col).Find(ctx, filter, opt)
 }
 func (d *Monitor) upsertMonitor(ctx context.Context, col string, f monitorSelector, doc bson.M) (*mongoLib.UpdateResult, error) {
+	if f.kind == "" {
+		return nil, errors.New("monitor upsert requires an explicit selector")
+	}
 	if d.pg != nil {
 		return d.pg.upsert(ctx, col, f, doc)
 	}
-	return d.db.GetCol(col).UpdateOne(ctx, f.mongo(), bson.M{mongoSetOnInsert: doc}, options.Update().SetUpsert(true))
+	filter, err := f.mongo()
+	if err != nil {
+		return nil, err
+	}
+	return d.db.GetCol(col).UpdateOne(ctx, filter, bson.M{mongoSetOnInsert: doc}, options.Update().SetUpsert(true))
 }
 func (d *Monitor) rotateMonitorAlert(ctx context.Context, id primitive.ObjectID, token, key string, modified time.Time) error {
 	if d.pg != nil {
@@ -114,9 +152,16 @@ func (d *Monitor) rotateMonitorAlert(ctx context.Context, id primitive.ObjectID,
 	return err
 }
 func (d *Monitor) deleteMonitorRelations(ctx context.Context, f monitorSelector) error {
+	if f.kind == "" {
+		return errors.New("monitor deletion requires an explicit selector")
+	}
 	if d.pg != nil {
 		return d.pg.deleteRelations(ctx, f)
 	}
-	_, err := d.GetUserAlertRelationsCol().DeleteMany(ctx, f.mongo())
+	filter, err := f.mongo()
+	if err != nil {
+		return err
+	}
+	_, err = d.GetUserAlertRelationsCol().DeleteMany(ctx, filter)
 	return err
 }

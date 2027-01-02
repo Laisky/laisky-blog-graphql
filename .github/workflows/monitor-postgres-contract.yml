@@ -8,6 +8,8 @@ on:
       - 'cmd/monitor-migration/**'
       - 'cmd/monitor_postgres_config*.go'
       - 'cmd/upload_metadata_config.go'
+      - 'cmd/gq_app_shared_pool_native_test.go'
+      - '.scripts/test_gq_app_shared_pool_native.py'
       - 'cmd/api.go'
       - '.scripts/test_monitor_postgres_native.py'
       - '.scripts/test_upload_metadata_native.py'
@@ -39,3 +41,5 @@ jobs:
           python3 .scripts/test_monitor_postgres_native.py | tee /tmp/monitor-native.log
           grep -q -- '--- PASS: TestNativeMonitorPostgresAuthority' /tmp/monitor-native.log
           grep -q -- '--- PASS: TestPostgresScopedAlertJournalSelectedMonitor' /tmp/monitor-native.log
+      - name: Native shared PostgreSQL pool and independent seals
+        run: python3 -B .scripts/test_gq_app_shared_pool_native.py
