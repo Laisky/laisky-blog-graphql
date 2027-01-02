@@ -128,3 +128,13 @@ listener or persistent mount. Synthetic startup and caller/SDK/nginx/receiver
 tests cover complete chosen content, context snapshots, single delivery and
 whole-record rejection; they do not establish every future production delivery,
 human reading, downstream retention or a downloaded attachment hash.
+
+The optional paired worker observations `render_subresources_allowed` and
+`render_blocked_script_requests` identify the renderer's actual subresource
+policy and number of script requests denied specifically by that policy. They
+are absent for older workers; observed zero and false are retained. The caller
+rejects missing pairs, negative/out-of-range counts and a nonzero denial count
+under an allowed policy, and binds an observed policy to the immutable submitted
+policy. These diagnostic fields neither authorize additional
+network access nor prove the root cause of an empty body. The read-only method
+and public-address/receipt rules remain unchanged.

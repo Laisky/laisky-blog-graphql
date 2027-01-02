@@ -27,9 +27,11 @@ func TestCrawlerFailureContextMaximalDefaultHTTP(t *testing.T) {
 	host := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
 	mime := strings.Repeat("a", 63) + "/" + strings.Repeat("b", 63)
 	count, status, redirect := int64(math.MaxInt64), int64(599), int64(20)
+	allowed, blocked := false, int64(crawleregress.MaxOrigins)
 	worker := &crawleregress.FailureContext{TargetScheme: "https", TargetHostname: host, FinalScheme: "https", FinalHostname: host, ContentType: mime,
 		UpstreamStatus: &status, RedirectCount: &redirect, RenderedHTMLBytes: &count, ConversionInputBytes: &count, ConversionOutputBytes: &count,
-		ConversionOutputTrimmedBytes: &count, BodyTextRunes: &count, BodyTextNodes: &count, Converter: "html-to-markdown/v2"}
+		ConversionOutputTrimmedBytes: &count, BodyTextRunes: &count, BodyTextNodes: &count, Converter: "html-to-markdown/v2",
+		RenderSubresourcesAllowed: &allowed, RenderBlockedScriptRequests: &blocked}
 	require.NotNil(t, crawleregress.ReviewedFailureContext(worker))
 	fields := WebFetchDiagnosticFields(WebFetchFailureSummary{ErrorCode: "crawler_failed", Stage: "render", WorkerStage: "conversion", WorkerCategory: "result_too_large",
 		WorkerContext: worker, TargetScheme: "https", TargetHostname: host})
@@ -39,7 +41,7 @@ func TestCrawlerFailureContextMaximalDefaultHTTP(t *testing.T) {
 	message := receivedAlert(t, messages)
 	for key, value := range map[string]any{"stage": "conversion", "caller_stage": "render", "target_hostname": host, "final_hostname": host, "content_type": mime,
 		"rendered_html_bytes": count, "conversion_input_bytes": count, "conversion_output_bytes": count, "conversion_output_trimmed_bytes": count,
-		"body_text_runes": count, "body_text_nodes": count, "future_revision": "kept-unknown-field"} {
+		"body_text_runes": count, "body_text_nodes": count, "render_subresources_allowed": allowed, "render_blocked_script_requests": blocked, "future_revision": "kept-unknown-field"} {
 		encoded, err := json.Marshal(value)
 		require.NoError(t, err)
 		require.Contains(t, message, fmt.Sprintf("%q:%s", key, encoded))
@@ -56,7 +58,7 @@ func TestCrawlerFailureContextLegacyOmission(t *testing.T) {
 	}
 	require.True(t, keys["caller_phase"])
 	require.True(t, keys["effective_worker_stage"])
-	for _, key := range []string{"upstream_status", "content_type", "redirect_count", "conversion_input_bytes", "conversion_output_bytes", "final_hostname"} {
+	for _, key := range []string{"upstream_status", "content_type", "redirect_count", "conversion_input_bytes", "conversion_output_bytes", "final_hostname", "render_subresources_allowed", "render_blocked_script_requests"} {
 		require.False(t, keys[key])
 	}
 }

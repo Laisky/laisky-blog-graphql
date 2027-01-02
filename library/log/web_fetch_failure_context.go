@@ -46,10 +46,14 @@ func webFetchContextFields(summary WebFetchFailureSummary, fields []zapcore.Fiel
 		{"upstream_status", value.UpstreamStatus}, {"redirect_count", value.RedirectCount}, {"rendered_html_bytes", value.RenderedHTMLBytes},
 		{"conversion_input_bytes", value.ConversionInputBytes}, {"conversion_output_bytes", value.ConversionOutputBytes},
 		{"conversion_output_trimmed_bytes", value.ConversionOutputTrimmedBytes}, {"body_text_runes", value.BodyTextRunes}, {"body_text_nodes", value.BodyTextNodes},
+		{"render_blocked_script_requests", value.RenderBlockedScriptRequests},
 	} {
 		if field.value != nil {
 			context = append(context, zap.Int64(field.name, *field.value))
 		}
+	}
+	if value.RenderSubresourcesAllowed != nil {
+		context = append(context, zap.Bool("render_subresources_allowed", *value.RenderSubresourcesAllowed))
 	}
 	return context
 }

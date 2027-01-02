@@ -20,7 +20,8 @@ func failedCrawlerTask(taskID, target string, policy toolpolicy.EgressPolicy, ma
 		if diagnostic.WorkerStage != "" {
 			context := crawleregress.ReviewedFailureContext(task.FailureContext)
 			scheme, hostname := crawleregress.TargetComponents(target)
-			if context != nil && (context.TargetScheme == "" || context.TargetScheme == scheme && context.TargetHostname == hostname) {
+			if context != nil && (context.TargetScheme == "" || context.TargetScheme == scheme && context.TargetHostname == hostname) &&
+				(context.RenderSubresourcesAllowed == nil || *context.RenderSubresourcesAllowed == policy.AllowSubresources) {
 				diagnostic.WorkerContext = context
 			}
 		}
